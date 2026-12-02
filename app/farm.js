@@ -457,7 +457,11 @@ async function renderForecast() {
   if (projectedFcr && projectedFcr > 1.75) {
     parts.push(`A finishing FCR of ${num(projectedFcr, 2)} against a 1.55–1.65 objective is the single biggest lever here: at this size of flock, closing that gap is worth more than any price change.`);
   }
-  if (breakeven > 0) {
+  if (pnl.data?.is_contract && Number(pnl.data.breakeven_contract_price) > 0) {
+    const unit = { per_lb: 'a pound live', per_kg: 'a kilo live', per_bird: 'a bird' }[pnl.data.price_basis];
+    parts.push(`Break-even on the current plan is ${money(Number(pnl.data.breakeven_contract_price))} ${unit}, ` +
+      `against the contract's ${money(Number(pnl.data.contract_price))}.`);
+  } else if (breakeven > 0) {
     parts.push(`Breakeven on the current plan is ${money(breakeven)} a pound.`);
   }
 

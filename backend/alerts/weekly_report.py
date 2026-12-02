@@ -100,7 +100,7 @@ def gather(db, farm, start, end):
     if cycle:
         compare = db.get("v_cycle_cost_compare", select="category,planned,actual",
                          cycle_id=f"eq.{cycle['id']}", order="sort_order")
-        pnl_rows = db.get("v_cycle_pnl", select="revenue,total_cost,operating_profit",
+        pnl_rows = db.get("v_cycle_pnl", select="*",
                           cycle_id=f"eq.{cycle['id']}")
         pnl = pnl_rows[0] if pnl_rows else None
     r["costs"] = {"week": week_by_cat, "compare": compare, "pnl": pnl,
@@ -244,7 +244,13 @@ def sections(r):
                      "only the feed bought so far.")
         # No revenue means the planner has no sale prices for this cycle —
         # quoting its "profit" would present the whole cost as a loss.
-        if c["pnl"] and float(c["pnl"]["revenue"] or 0) > 0:
+        if c["pnl"] and c["pnl"].get("is_contract"):
+            # A contract flock (033): paid on live weight, less what the buyer supplied.
+            ded = float(c["pnl"].get("deductions") or 0)
+            note += (f" Under contract, the planner expects a payout of {money(c['pnl']['payout'])}"
+                     + (f" after {money(ded)} deducted for what the buyer supplied" if ded > 0.005 else "")
+                     + f", leaving {money(c['pnl']['operating_profit'])} once your own costs are paid.")
+        elif c["pnl"] and float(c["pnl"]["revenue"] or 0) > 0:
             note += (f" The planner expects this cycle to finish at {money(c['pnl']['operating_profit'])} "
                      f"({money(c['pnl']['revenue'])} in, {money(c['pnl']['total_cost'])} out).")
         elif c["pnl"]:

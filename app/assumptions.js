@@ -11,7 +11,9 @@
    and a silent disagreement between the two would be worth knowing about.
    ========================================================================== */
 
-import { db, isConfigured, $, banner, loadOpenCycle, myRole, canEdit, lockForViewer } from './db.js';
+import {
+  db, isConfigured, $, banner, loadOpenCycle, myRole, canEdit, lockForViewer, contractPriceText
+} from './db.js';
 
 const screens = { setup: $('setupScreen'), auth: $('authScreen'), app: $('appScreen') };
 const show = (n) => Object.entries(screens).forEach(([k, el]) => { el.hidden = k !== n; });
@@ -83,10 +85,29 @@ const state = {
   cycle: null, assumptions: null, curve: [], mix: [], lines: [],
   dirty: false, saved: null,
   // 032: how this cycle's feed is costed. brands is null before 032.
-  feedMode: 'plan', brandId: null, brands: null, boughtFeed: 0, isOwner: false
+  feedMode: 'plan', brandId: null, brands: null, boughtFeed: 0, isOwner: false,
+  contract: null
 };
 
 const PRICE_KEYS = ['starter_bag_cost', 'grower_bag_cost', 'finisher_bag_cost'];
+
+/* ---------- A flock under contract (033) ------------------------------------
+   The buyer collects the birds live, so processing, packaging and the price
+   list do not apply: the screen shows only what a contract flock costs the
+   farm, and the outcome is the payout and the break-even contract price.
+   Mirrors v_cycle_costs / v_cycle_pnl in 033_contract_pnl.sql. */
+const CONTRACT_GROUPS = [
+  { title: 'The flock', hint: 'The buyer pays on what these four produce.', from: 'The flock' },
+  { title: 'Feed', from: 'Feed' },
+  {
+    title: 'Chicks',
+    fields: [{ key: 'chick_cost', label: 'Day-old chick', unit: '$', step: 0.05, min: 0 }],
+    when: () => !state.contract.buyer_supplies_chicks
+  },
+  { title: 'Costs per cycle', hint: 'What the farm still pays itself, whatever the buyer pays.', from: 'Costs per cycle' }
+];
+const UNIT_LIVE = { per_lb: '/lb live', per_kg: '/kg live', per_bird: '/bird' };
+const UNIT_WORDS = { per_lb: 'per lb live', per_kg: 'per kg live', per_bird: 'per bird' };
 const brand = () => (state.brands || []).find((b) => b.id === state.brandId) || null;
 
 const n2 = (v, d = 2) =>
@@ -123,6 +144,14 @@ async function boot() {
   state.brandId = cycRes.data?.feed_brand_id ?? null;
   state.boughtFeed = (fRes.data || []).reduce((s, p) => s + Number(p.bags) * Number(p.cost_per_bag), 0);
 
+  // The contract this flock is raised under, if any (030). Its terms are
+  // changed on the Pens screen, not here.
+  state.contract = null;
+  if (cycRes.data?.contract_id) {
+    const { data: k } = await db.from('pen_contracts').select('*').eq('id', cycRes.data.contract_id).maybeSingle();
+    state.contract = k || null;
+  }
+
   if (aRes.error || !aRes.data) {
     showError('This cycle has no assumptions row, so there is nothing to edit.');
     return;
@@ -147,9 +176,49 @@ function renderForm() {
   const host = $('formHost');
   host.textContent = '';
 
+  if (state.contract) {
+    host.appendChild(renderContract());
+    CONTRACT_GROUPS.forEach((g) => {
+      if (g.when && !g.when()) return;
+      const base = g.from ? GROUPS.find((x) => x.title === g.from) : {};
+      host.appendChild(renderGroup({ ...base, ...g, fields: g.fields || base.fields }));
+    });
+    host.appendChild(renderCurve());
+    return;
+  }
+
   GROUPS.forEach((group) => host.appendChild(renderGroup(group)));
   host.appendChild(renderCurve());
   host.appendChild(renderPrices());
+}
+
+/* The terms, read-only, and what the buyer's supplies mean for the sums. */
+function renderContract() {
+  const k = state.contract;
+  const panel = document.createElement('section');
+  panel.className = 'panel';
+  panel.innerHTML =
+    `<div class="panel__head"><h2 class="panel__title">Contract</h2>
+       <a class="panel__link" href="pens.html">Change terms</a></div>
+     <ul class="pen-terms"></ul>
+     <p class="caption" style="margin-top:.6rem">Processing, packaging and your price list do not
+       apply to a contract flock: the buyer collects the birds live.</p>`;
+  const ul = panel.querySelector('ul');
+  const supplied = (what, charge) => (k.inputs_deducted
+    ? `${what} supplied by the buyer${charge}, taken off your payout`
+    : `${what} supplied and covered by the buyer — no cost to you`);
+  [
+    `${k.buyer_name} pays ${contractPriceText(k)}`,
+    k.buyer_supplies_chicks
+      ? supplied('Chicks', k.chick_charge != null ? ` at $${Number(k.chick_charge).toFixed(2)} each` : '')
+      : 'You supply the chicks',
+    k.buyer_supplies_feed ? supplied('Feed', '') : 'You supply the feed'
+  ].forEach((t) => {
+    const li = document.createElement('li');
+    li.textContent = t;              // the buyer's name is typed by the owner
+    ul.appendChild(li);
+  });
+  return panel;
 }
 
 function renderGroup(group) {
@@ -162,6 +231,15 @@ function renderGroup(group) {
     (group.hint ? `<p class="caption" style="margin-top:.25rem">${group.hint}</p>` : '');
   panel.appendChild(head);
 
+  if (group.title === 'Feed' && state.contract && state.contract.buyer_supplies_feed) {
+    const note = document.createElement('p');
+    note.className = 'caption';
+    note.style.marginTop = '.5rem';
+    note.textContent = state.contract.inputs_deducted
+      ? 'The buyer supplies the feed and takes its cost off your payout, so the feed cost below is what comes off.'
+      : 'The buyer supplies and covers the feed, so it costs you nothing. These figures only plan the bags.';
+    head.appendChild(note);
+  }
   if (group.title === 'Feed') panel.appendChild(renderFeedChoice(head));
 
   const grid = document.createElement('div');
@@ -447,6 +525,8 @@ function model() {
 
   const liveKg = birdsSold * Number(a.live_weight_lb) * LB_PER_KG;
 
+  if (state.contract) return contractModel({ birdsSold, totalNetLb, totalFeedKg, bags, feedCost, liveKg });
+
   return {
     birdsSold, totalNetLb, totalFeedKg, bags, revenue, cost,
     profit: revenue - cost,
@@ -456,8 +536,68 @@ function model() {
   };
 }
 
+/* The contract's sums, the same as 033's views: gross on live weight, the
+   buyer's supplies deducted (or covered), no processing. */
+function contractModel({ birdsSold, totalNetLb, totalFeedKg, bags, feedCost, liveKg }) {
+  const a = state.assumptions, k = state.contract;
+  const placed = Number(state.cycle.birds_placed) || 0;
+  const liveLb = birdsSold * Number(a.live_weight_lb);
+  const price = Number(k.price);
+  const gross = k.price_basis === 'per_lb' ? liveLb * price
+    : k.price_basis === 'per_kg' ? liveLb * LB_PER_KG * price
+    : birdsSold * price;
+
+  const chicks = !k.buyer_supplies_chicks ? placed * Number(a.chick_cost)
+    : k.inputs_deducted ? placed * Number(k.chick_charge || 0) : 0;
+  const feed = k.buyer_supplies_feed && !k.inputs_deducted ? 0 : feedCost;
+  const deductions = (k.buyer_supplies_chicks && k.inputs_deducted ? chicks : 0)
+    + (k.buyer_supplies_feed && k.inputs_deducted ? feed : 0);
+
+  const cost = chicks + feed +
+    Number(a.bedding_cost) + Number(a.utilities_cost) + Number(a.labour_cost) +
+    Number(a.medication_cost) + Number(a.misc_cost);
+
+  const unitQty = k.price_basis === 'per_lb' ? liveLb : k.price_basis === 'per_kg' ? liveLb * LB_PER_KG : birdsSold;
+  return {
+    birdsSold, totalNetLb, totalFeedKg, bags, revenue: gross, cost,
+    profit: gross - cost,
+    // Per lb live, as v_cycle_pnl.breakeven_price_lb has it for a contract.
+    breakeven: liveLb > 0 ? cost / liveLb : 0,
+    blended: liveLb > 0 ? gross / liveLb : 0,
+    fcr: liveKg > 0 ? totalFeedKg / liveKg : 0,
+    contract: {
+      liveLb, gross, deductions, payout: gross - deductions, ownCost: cost - deductions, price,
+      breakevenUnit: unitQty > 0 ? cost / unitQty : 0
+    }
+  };
+}
+
 function recalc() {
   const m = model();
+  const labels = document.querySelectorAll('#outcome .metric__k');
+
+  if (m.contract) {
+    const c = m.contract, unit = UNIT_LIVE[state.contract.price_basis];
+    labels[0].textContent = `Break-even, ${UNIT_WORDS[state.contract.price_basis]}`;
+    labels[1].textContent = 'Contract price';
+    labels[2].textContent = 'Result';
+    $('oBreakeven').textContent = `$${n2(c.breakevenUnit, 2)}`;
+    $('oBlended').textContent = `$${n2(c.price, 2)}`;
+    const pe = $('oProfit');
+    pe.textContent = money(m.profit);
+    pe.style.color = m.profit < 0 ? 'var(--warn)' : 'var(--accent)';
+    const gap = c.price - c.breakevenUnit;
+    $('oNote').textContent =
+      `${m.birdsSold.toLocaleString('en-US')} birds · ${n2(c.liveLb, 0)} lb live · ` +
+      `payout ${money(c.payout)}` + (c.deductions > 0.005 ? ` after ${money(c.deductions)} deducted` : '') +
+      ` · your own costs ${money(c.ownCost)} · ${m.bags} bags · FCR ${n2(m.fcr, 2)} · ` +
+      (gap >= 0 ? `$${n2(gap, 2)}${unit} clear` : `$${n2(Math.abs(gap), 2)}${unit} short`);
+    return;
+  }
+
+  labels[0].textContent = 'Breakeven';
+  labels[1].textContent = 'Selling at';
+  labels[2].textContent = 'Result';
 
   $('oBreakeven').textContent = `$${n2(m.breakeven, 2)}`;
   $('oBlended').textContent = `$${n2(m.blended, 2)}`;
@@ -556,18 +696,22 @@ $('saveBtn').addEventListener('click', async () => {
   // decision made off a wrong number.
   const { data: pnl } = await db
     .from('v_cycle_pnl')
-    .select('breakeven_price_lb, blended_price_lb, operating_profit')
+    .select('*')
     .eq('cycle_id', state.cycle.id)
     .maybeSingle();
 
   if (pnl) {
     const m = model();
+    // For a contract flock (033) both sides are per lb live.
     const drift = Math.abs(Number(pnl.breakeven_price_lb) - m.breakeven);
     $('savedNote').textContent = drift > 0.005
       ? `Saved. Note: the server calculates breakeven at $${n2(pnl.breakeven_price_lb, 2)}, ` +
         `which differs from the preview — trust the server figure.`
-      : `Saved. Server agrees: breakeven $${n2(pnl.breakeven_price_lb, 2)}, ` +
-        `result ${money(Number(pnl.operating_profit))}.`;
+      : (state.contract
+          ? `Saved. Server agrees: payout ${money(Number(pnl.payout ?? pnl.operating_profit))}, ` +
+            `result ${money(Number(pnl.operating_profit))}.`
+          : `Saved. Server agrees: breakeven $${n2(pnl.breakeven_price_lb, 2)}, ` +
+            `result ${money(Number(pnl.operating_profit))}.`);
   }
 
   setTimeout(() => {

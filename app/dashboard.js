@@ -548,8 +548,34 @@ function renderFeed({ day, cycle, plan, bags, bagSize }) {
 }
 
 /* ---------- Money --------------------------------------------------------- */
+const UNIT_LIVE = { per_lb: '/lb live', per_kg: '/kg live', per_bird: '/bird' };
+
 function renderMoney(pnl) {
   if (!pnl) return;
+
+  // A contract flock (033) is paid on live weight: break-even and price are
+  // in the contract's own unit, and the payout is what the buyer hands over.
+  const kB = $('mBreakeven').previousElementSibling, kP = $('mBlended').previousElementSibling;
+  if (pnl.is_contract) {
+    const unit = UNIT_LIVE[pnl.price_basis] || '';
+    kB.textContent = `Break-even, ${{ per_lb: 'per lb live', per_kg: 'per kg live', per_bird: 'per bird' }[pnl.price_basis] || ''}`;
+    kP.textContent = 'Contract price';
+    $('mBreakeven').textContent = `$${num(pnl.breakeven_contract_price, 2)}`;
+    $('mBlended').textContent = `$${num(pnl.contract_price, 2)}`;
+    const profit = Number(pnl.operating_profit ?? 0);
+    const p = $('mProfit');
+    p.textContent = money(profit);
+    p.style.color = profit < 0 ? 'var(--warn)' : 'var(--accent)';
+    const gap = Number(pnl.contract_price) - Number(pnl.breakeven_contract_price);
+    const ded = Number(pnl.deductions ?? 0);
+    $('moneyNote').textContent =
+      `Expected payout ${money(Number(pnl.payout))}` + (ded > 0.005 ? ` after ${money(ded)} deducted for what the buyer supplied` : '') + '. ' +
+      (gap >= 0 ? `Clearing break-even by $${num(gap, 2)}${unit}. ` : `Short of break-even by $${num(Math.abs(gap), 2)}${unit}. `) +
+      'Modelled from the contract terms and this cycle\'s assumptions.';
+    return;
+  }
+  kB.textContent = 'Breakeven';
+  kP.textContent = 'Selling at';
 
   $('mBreakeven').textContent = `$${num(pnl.breakeven_price_lb, 2)}`;
   $('mBlended').textContent = `$${num(pnl.blended_price_lb, 2)}`;

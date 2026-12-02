@@ -77,6 +77,29 @@
         <p class="caption" id="settleNote" style="margin-top:.9rem"></p>
       </section>
 
+      <!-- ===== Collection day forecast ===== -->
+      <section class="panel" id="forecastPanel" hidden>
+        <h2 class="panel__title">Collection day forecast</h2>
+        <p class="caption" style="margin-top:.25rem;margin-bottom:1rem">
+          What the birds should weigh on the day the buyer collects, from your
+          weigh-ins, the Ross 308 growth curve and the flock's feed conversion.
+        </p>
+        <div class="setting-grid">
+          <label class="setting">
+            <span class="setting__label">Collection day</span>
+            <span class="setting__input"><input id="fDate" type="date"></span>
+          </label>
+        </div>
+        <div class="predict" style="margin-top:1.25rem">
+          <div class="predict__weight tnum" id="fWeight">—</div>
+          <div class="predict__sub caption" id="fSub"></div>
+        </div>
+        <div class="stat-row" style="margin-top:1rem" id="fStats"></div>
+        <p class="caption" id="fNote" style="margin-top:1rem"></p>
+        <button class="btn btn--glass" type="button" id="fUseBtn" data-press hidden
+                style="width:100%;min-height:42px;margin-top:.75rem">Use this as the plan</button>
+      </section>
+
       <!-- ===== Record a pickup ===== -->
       <section class="panel" id="pickupPanel" hidden>
         <h2 class="panel__title">Record a pickup</h2>

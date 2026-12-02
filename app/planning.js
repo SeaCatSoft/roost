@@ -1,34 +1,23 @@
 /* =============================================================================
    Roost — processing planner
 
-   Answers one question: pick a date, what will the birds weigh. Not a generic
-   breed table — it carries the flock's own measured feed conversion forward
-   onto the farm's own planned feed curve, so a flock running heavier or
-   lighter than the breed standard says so here too.
-
-   The maths, in one line: take the feed the flock is planned to have eaten by
-   that date (from the feed curve already on file), divide by this flock's own
-   current FCR, and that is the live weight the birds should be carrying.
-   Divide by the birds alive today and that is the average per bird.
-
-   Two assumptions, both stated on screen rather than buried in the code:
-     - FCR holds steady from here on. It usually drifts a little as birds
-       approach market weight, so treat the far end of the lookahead as
-       rougher than the near end.
-     - No further losses. Further mortality is its own risk, not a feed-
-       conversion question, so it is not folded in here.
+   Answers one question: pick a date, what will the birds weigh. The
+   forecast is growth.js's: the flock's own place against the Ross 308 growth
+   curve, and its own recent feed conversion carried forward on the farm's
+   feed intake curve, averaged, with the gap between the two as the range.
+   Both methods and their assumptions are stated on screen.
 
    Read-only. Nothing here writes anything, so there is no database policy
    backing the owner-only gate below — it exists because deciding when to
    book the processor is a business call, not because the underlying reads
-   are restricted. A member reading sample_weights or the feed curve directly
-   would not be refused; this screen simply is not offered to them.
+   are restricted.
    ========================================================================== */
 
 import {
   db, isConfigured, $, today, daysBetween, dateForDay, banner, myRole,
   loadPens, currentPen, mountPenSwitcher
 } from './db.js';
+import { buildForecast, describeForecast } from './growth.js';
 
 const screens = {
   setup: $('setupScreen'), auth: $('authScreen'), deny: $('denyScreen'), app: $('appScreen')
@@ -38,7 +27,7 @@ const showError = (m) => banner($('appError'), $('appErrorText'), m);
 
 if (!isConfigured) { show('setup'); throw new Error('Supabase is not configured'); }
 
-const state = { cycle: null, feedPlan: [], birdsAlive: 0, latest: null, currentFcr: null };
+const state = { cycle: null, birdsAlive: 0, model: null };
 
 const num = (n, d = 0) =>
   Number(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -83,100 +72,49 @@ async function boot() {
   const day = Math.max(1, Math.min(
     daysBetween(state.cycle.placed_on, today()) + 1, state.cycle.target_sale_age + 30));
   state.today = day;
-  $('todayDay').textContent = `Day ${day}`;
+  $('cycleLabel').textContent = `${state.cycle.label} · day ${day} today`;
 
-  const [progress, samples, bags, assumptions, feedPlan] = await Promise.all([
+  const [progress, samples, bags, assumptions, curve] = await Promise.all([
     db.from('v_cycle_progress').select('birds_alive').eq('cycle_id', state.cycle.id).maybeSingle(),
     db.from('sample_weights').select('day_number, avg_weight_g')
       .eq('cycle_id', state.cycle.id).order('day_number'),
     db.from('feed_bag_openings').select('opened_on').eq('cycle_id', state.cycle.id),
     db.from('cycle_assumptions').select('bag_size_kg').eq('cycle_id', state.cycle.id).maybeSingle(),
-    db.from('v_cycle_feed_plan').select('week, weekly_kg')
+    db.from('feed_intake_curve').select('week, g_per_bird_per_day')
       .eq('cycle_id', state.cycle.id).order('week')
   ]);
 
-  if (feedPlan.error && feedPlan.error.message.includes('does not exist')) {
-    showError('This screen needs the feed plan view from migration 002. Check earlier migrations are applied.');
-    return;
-  }
-
   state.birdsAlive = Number(progress.data?.birds_alive ?? state.cycle.birds_placed);
-  state.feedPlan = feedPlan.data || [];
+  state.model = buildForecast({
+    placedOn: state.cycle.placed_on,
+    todayDay: day,
+    samples: samples.data || [],
+    openings: bags.data || [],
+    bagSizeKg: Number(assumptions.data?.bag_size_kg ?? 30),
+    birdsAlive: state.birdsAlive,
+    curve: curve.data || []
+  });
 
-  const bagSize = Number(assumptions.data?.bag_size_kg ?? 30);
-  const actualFeedKg = (bags.data || []).length * bagSize;
-
-  state.latest = (samples.data || []).length ? samples.data[samples.data.length - 1] : null;
-
-  if (!state.latest) {
-    showError(null);
+  if (!state.model.ok) {
     $('latestWeight').textContent = '—';
     $('currentFcr').textContent = '—';
     $('cycleLabel').textContent = `${state.cycle.label} — weigh a sample first`;
+    showError(state.model.reason);
     return;
   }
 
-  const weightNowKg = Number(state.latest.avg_weight_g) / 1000;
-  const liveNowKg = state.birdsAlive * weightNowKg;
-  state.currentFcr = liveNowKg > 0 && actualFeedKg > 0 ? actualFeedKg / liveNowKg : null;
-
-  $('latestWeight').textContent =
-    `${num(Number(state.latest.avg_weight_g))} g on day ${state.latest.day_number}`;
-  $('currentFcr').textContent = state.currentFcr ? num(state.currentFcr, 2) : '—';
-
-  if (!state.currentFcr) {
-    showError('Feed has not been logged for this flock yet, so a current FCR cannot be worked out.');
-    return;
-  }
-  if (!state.feedPlan.length) {
-    showError('This cycle has no feed curve on file, so a future date cannot be projected.');
-    return;
-  }
+  const m = state.model;
+  $('latestWeight').textContent = `${num(m.latest.g)} g on day ${m.latest.day}`;
+  $('currentFcr').textContent = m.fcr ? num(m.fcr, 2) : '—';
+  $('vsBreed').textContent = `${num(m.ratio * 100)}%`;
 
   setupCalculator();
 }
 
-/* ---------- Cumulative planned feed at any day -----------------------------
-   The feed curve is stored one row per week (kg for the whole flock, already
-   adjusted for the assumed mortality curve). A day is converted to a week and
-   a fraction of the way through it; a day past the last week on file holds the
-   last week's rate flat rather than assuming feed intake keeps climbing
-   forever, which it does not. */
-function cumulativePlannedFeedKg(day) {
-  const weeks = state.feedPlan;
-  if (!weeks.length) return null;
-
-  const lastWeek = weeks[weeks.length - 1].week;
-  let total = 0;
-
-  for (const w of weeks) {
-    if (w.week * 7 <= day) {
-      total += Number(w.weekly_kg);
-    } else {
-      const daysIntoWeek = day - (w.week - 1) * 7;
-      const fraction = Math.max(0, Math.min(1, daysIntoWeek / 7));
-      total += Number(w.weekly_kg) * fraction;
-      return total;
-    }
-  }
-
-  // Day is beyond the last week on file — hold that week's daily rate flat.
-  const last = weeks[weeks.length - 1];
-  const extraDays = day - lastWeek * 7;
-  return total + (Number(last.weekly_kg) / 7) * Math.max(0, extraDays);
-}
-
-/* ---------- The projection --------------------------------------------------
-   plannedFeed(day) / currentFCR = the total live weight the flock should be
-   carrying that day, if it keeps converting feed the way it has so far.
-   Dividing by today's bird count — not a mortality projection, that is a
-   separate risk and folding it in here would hide it rather than track it. */
+/* ---------- The forecast for a day ----------------------------------------- */
 function predictAt(day) {
-  const feedKg = cumulativePlannedFeedKg(day);
-  if (feedKg == null || !state.currentFcr) return null;
-  const totalLiveKg = feedKg / state.currentFcr;
-  const perBirdG = (totalLiveKg / state.birdsAlive) * 1000;
-  return { day, perBirdG, totalLiveKg };
+  const r = state.model.at(day);
+  return { day, perBirdG: r.g, lowG: r.low, highG: r.high, totalLiveKg: r.totalKg };
 }
 
 /* ---------- Calculator ------------------------------------------------------ */
@@ -252,8 +190,10 @@ function calculate() {
 
   const lb = (result.perBirdG / 453.59237);
   $('predictWeight').textContent = `${num(lb, 2)} lb`;
+  const spread = result.highG - result.lowG > 20
+    ? ` · likely ${num(result.lowG / 453.59237, 2)}–${num(result.highG / 453.59237, 2)} lb` : '';
   $('predictSub').textContent =
-    `${num(result.perBirdG)} g per bird, day ${day} of the cycle`;
+    `${num(result.perBirdG)} g per bird, day ${day} of the cycle${spread}`;
 
   $('predictStats').innerHTML =
     `<div><div class="metric__k">Total live weight</div><div class="metric__v tnum">${
@@ -263,19 +203,19 @@ function calculate() {
 
   const daysOut = day - state.today;
   $('predictNote').textContent =
-    `Assumes this flock keeps converting feed at its current FCR of ${num(state.currentFcr, 2)}, ` +
-    `and that ${num(state.birdsAlive)} birds alive today stay alive. ` +
+    `${describeForecast(state.model)} Total weight assumes the ${num(state.birdsAlive)} birds alive today stay alive. ` +
     (daysOut > 21
       ? 'That is a long reach from today — treat it as a rough steer, not a booking number.'
-      : 'FCR usually drifts a little as birds near market weight, so the near dates are the more reliable ones.');
+      : 'FCR usually worsens a little as birds near market weight, so the feed answer runs slightly high far out.') +
+    (state.model.warnings.length ? ` ${state.model.warnings.join(' ')}` : '');
 
   if (day > state.cycle.target_sale_age + 7) {
     warnBox.innerHTML =
       `<div class="banner banner--warn" style="margin-top:1rem;text-align:left">
          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 8.5v5M12 17h.01"/><circle cx="12" cy="12" r="9.5"/></svg>
          <div>That is well past this cycle's planned ${num(state.cycle.target_sale_age)}-day finish.
-         The feed curve has been held flat past its last planned week, which understates
-         intake for a flock genuinely kept running that long.</div>
+         Past day 42 the breed table is extended at its last week's gain, and the feed curve
+         is held at its last week's intake, so treat it as a rough steer.</div>
        </div>`;
   }
 }
@@ -290,7 +230,9 @@ function renderLookahead(maxDay) {
   for (let d = Math.ceil(state.today / 7) * 7; d <= maxDay; d += 7) {
     if (d > state.today) days.push(d);
   }
-  if (!days.length || days[0] !== state.today + 7) days.unshift(state.today + 7);
+  // A week from today first, then the week marks, in order and once each.
+  if (!days.includes(state.today + 7)) days.push(state.today + 7);
+  days.sort((a, b) => a - b);
 
   days.forEach((d) => {
     const r = predictAt(d);

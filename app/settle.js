@@ -17,9 +17,10 @@
    ========================================================================== */
 
 import {
-  db, isConfigured, $, today, banner, myRole, canEdit,
+  db, isConfigured, $, today, banner, myRole, canEdit, daysBetween, dateForDay,
   loadPens, currentPen, selectPen, mountPenSwitcher, contractPriceText
 } from './db.js';
+import { buildForecast, describeForecast } from './growth.js';
 
 const screens = { setup: $('setupScreen'), auth: $('authScreen'), app: $('appScreen') };
 const show = (n) => Object.entries(screens).forEach(([k, el]) => { el.hidden = k !== n; });
@@ -33,7 +34,7 @@ const UNIT_WORDS = { per_lb: 'per lb live', per_kg: 'per kg live', per_bird: 'pe
 
 const state = {
   farm: null, role: null, isOwner: false, readOnly: true,
-  s: null, alive: null, pickups: [], unit: 'lb'
+  s: null, alive: null, pickups: [], unit: 'lb', cycle: null, model: null, todayDay: 1
 };
 
 const num = (n, d = 0) =>
@@ -106,6 +107,7 @@ async function boot() {
   $('settleBody').hidden = false;
   renderHead();
   renderSettlement();
+  await renderForecast();
   renderPickupForm();
   renderPickups();
   renderInvoice();
@@ -189,6 +191,108 @@ function renderSettlement() {
   }
   $('settleNote').textContent = text;
 }
+
+/* ---------- Collection day forecast ------------------------------------------------ */
+/* The weight on the day the buyer collects, from growth.js, and what that
+   would pay at the contract price. Open flocks only: once it is closed the
+   pickups have said what the weight was. */
+async function renderForecast() {
+  const s = state.s;
+  $('forecastPanel').hidden = !!s.closed_at;
+  if (s.closed_at) return;
+
+  const [cyc, samples, bags, assumptions, curve] = await Promise.all([
+    db.from('cycles').select('id, placed_on, birds_placed, target_sale_age').eq('id', s.cycle_id).maybeSingle(),
+    db.from('sample_weights').select('day_number, avg_weight_g').eq('cycle_id', s.cycle_id).order('day_number'),
+    db.from('feed_bag_openings').select('opened_on').eq('cycle_id', s.cycle_id),
+    db.from('cycle_assumptions').select('bag_size_kg, live_weight_lb').eq('cycle_id', s.cycle_id).maybeSingle(),
+    db.from('feed_intake_curve').select('week, g_per_bird_per_day').eq('cycle_id', s.cycle_id).order('week')
+  ]);
+  state.cycle = cyc.data;
+  if (!state.cycle) { $('forecastPanel').hidden = true; return; }
+  state.plannedLb = Number(assumptions.data?.live_weight_lb ?? 0);
+
+  state.todayDay = Math.max(1, daysBetween(state.cycle.placed_on, today()) + 1);
+  state.model = buildForecast({
+    placedOn: state.cycle.placed_on,
+    todayDay: state.todayDay,
+    samples: samples.data || [],
+    openings: bags.data || [],
+    bagSizeKg: Number(assumptions.data?.bag_size_kg ?? 30),
+    birdsAlive: state.alive ?? state.cycle.birds_placed,
+    curve: curve.data || []
+  });
+
+  const input = $('fDate');
+  input.min = today();
+  if (!input.value) {
+    const target = dateForDay(state.cycle.placed_on, state.cycle.target_sale_age);
+    input.value = target < today() ? today() : target;
+  }
+  forecastFor();
+}
+
+$('fDate').addEventListener('change', forecastFor);
+
+function forecastFor() {
+  const m = state.model, s = state.s;
+  $('fUseBtn').hidden = true;
+  if (!m || !m.ok) {
+    $('fWeight').textContent = '—';
+    $('fSub').textContent = '';
+    $('fStats').innerHTML = '';
+    $('fNote').textContent = m ? m.reason : '';
+    return;
+  }
+  const date = $('fDate').value || today();
+  const day = daysBetween(state.cycle.placed_on, date) + 1;
+  const r = m.at(day);
+  const lb = r.g / 453.59237;
+  const birds = state.alive ?? m.birds;
+  const totalLb = lb * birds;
+
+  const gross = s.price_basis === 'per_lb' ? totalLb * s.price
+    : s.price_basis === 'per_kg' ? (totalLb / LB_PER_KG) * s.price : birds * s.price;
+  // Deductions do not depend on the weight; the plan's are the best guess.
+  const payout = gross - Number(s.planned_deductions || 0);
+
+  $('fWeight').textContent = `${num(lb, 2)} lb`;
+  $('fSub').textContent = `a bird on day ${day}` + (r.high - r.low > 20
+    ? ` · likely ${num(r.low / 453.59237, 2)}–${num(r.high / 453.59237, 2)} lb` : '');
+  $('fStats').innerHTML =
+    `<div><div class="metric__k">Total live</div><div class="metric__v tnum">${num(totalLb)} lb</div></div>
+     <div><div class="metric__k">Gross</div><div class="metric__v tnum">${money(gross, 0)}</div></div>
+     <div><div class="metric__k">Payout</div><div class="metric__v tnum">${money(payout, 0)}</div></div>`;
+  $('fNote').textContent =
+    `${describeForecast(m)} For the ${num(birds)} bird${birds === 1 ? '' : 's'} in the pen today, ` +
+    `less ${money(s.planned_deductions || 0, 0)} the plan expects to be deducted. ` +
+    (m.warnings.length ? `${m.warnings.join(' ')} ` : '') +
+    `The plan on Assumptions has ${num(state.plannedLb, 2)} lb a bird on day ${state.cycle.target_sale_age}.`;
+
+  // Owners can carry the forecast into the plan, so the settlement's plan
+  // column and the profit figures follow it.
+  const differs = Math.abs(lb - state.plannedLb) >= 0.01 || day !== Number(state.cycle.target_sale_age);
+  $('fUseBtn').hidden = !state.isOwner || !differs;
+  $('fUseBtn').textContent = `Use ${num(lb, 2)} lb on day ${day} as the plan`;
+  state.forecastPick = { lb: Math.round(lb * 100) / 100, day };
+}
+
+$('fUseBtn').addEventListener('click', async () => {
+  showError(null); showOk(null);
+  const pick = state.forecastPick;
+  if (!pick) return;
+  const btn = $('fUseBtn');
+  btn.disabled = true;
+  const [a, c] = await Promise.all([
+    db.from('cycle_assumptions').update({ live_weight_lb: pick.lb }).eq('cycle_id', state.s.cycle_id),
+    db.from('cycles').update({ target_sale_age: pick.day }).eq('id', state.s.cycle_id)
+  ]);
+  btn.disabled = false;
+  const err = a.error || c.error;
+  if (err) { showError(`Could not update the plan: ${err.message}`); return; }
+  showOk(`The plan now has ${num(pick.lb, 2)} lb a bird, collected on day ${pick.day}. Change it any time on Assumptions.`);
+  await boot();
+});
 
 /* ---------- Recording a pickup -------------------------------------------------- */
 function renderPickupForm() {

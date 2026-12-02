@@ -26,7 +26,14 @@ if (!isConfigured) { show('setup'); throw new Error('Supabase is not configured'
 const steps = { existing: $('existingStep'), form: $('formStep'), done: $('doneStep') };
 const step = (n) => Object.entries(steps).forEach(([k, el]) => { el.hidden = k !== n; });
 
-const state = { farmId: null, current: null, pen: null, pens: null, disposal: 'archive', assumptions: 'carry' };
+const state = {
+  farmId: null, current: null, pen: null, pens: null, disposal: 'archive', assumptions: 'carry',
+  // 032: the farm's feed brands, and the choice for this cycle — a brand's id,
+  // or 'mixed' for feed costed as bought. brands is null before 032.
+  brands: null, feed: null
+};
+
+const money2 = (n) => `$${Number(n).toFixed(2)}`;
 
 const fmt = (n) => Number(n).toLocaleString('en-US');
 
@@ -130,10 +137,17 @@ function renderPenChoice() {
   $('penField').hidden = state.pens.length < 2 && !state.pen.contract_id;
   sel.disabled = state.pens.length < 2;
 
-  // Say so up front when the flock about to be started is somebody else's.
-  $('penHint').textContent = state.pen.contract_id
-    ? `Under contract to ${state.pen.buyer_name}, at ${contractPriceText(state.pen)}. This cycle will be raised on those terms.`
-    : (state.pens.length > 1 ? 'Your own pen.' : '');
+  // Say so up front when the flock about to be started is somebody else's,
+  // and where the terms are set: contracts belong to the pen, not the cycle.
+  const hint = $('penHint');
+  hint.textContent = state.pen.contract_id
+    ? `Under contract to ${state.pen.buyer_name}, at ${contractPriceText(state.pen)}. This cycle will be raised on those terms. `
+    : (state.pens.length > 1 ? 'Your own pen. ' : '');
+  const a = document.createElement('a');
+  a.href = 'pens.html';
+  a.textContent = state.pen.contract_id ? 'Change the contract' : 'Put this pen under contract';
+  a.style.textDecoration = 'underline';
+  hint.appendChild(a);
 }
 
 $('penSelect').addEventListener('change', () => {
@@ -231,7 +245,69 @@ async function prepareForm() {
     $('freshNote').hidden = true;
   }
 
+  await prepareFeed();
   updateCreateButton();
+}
+
+/* ---------- Feed ------------------------------------------------------------ */
+/* One card per brand on the farm's list, and one for several brands. Hidden
+   before 032, or when the farm keeps no brand list — the cycle is then
+   costed from the planner's typed prices, as it always was. */
+async function prepareFeed() {
+  const [brands, prev] = await Promise.all([
+    db.from('feed_brands').select('*').eq('farm_id', state.farmId).eq('active', true).order('id'),
+    db.from('cycles').select('feed_mode, feed_brand_id').eq('farm_id', state.farmId)
+      .order('placed_on', { ascending: false }).limit(1)
+  ]);
+  state.brands = brands.error ? null : (brands.data || []);
+  $('feedPanel').hidden = !state.brands || !state.brands.length;
+  if ($('feedPanel').hidden) { state.feed = null; return; }
+
+  // Start where the last cycle was — the usual case is the same feed again.
+  // A buyer who supplies the feed charges per delivery, so a contract pen
+  // like that starts on "as bought".
+  const last = prev.data && prev.data[0];
+  const buyerFeeds = !!(state.pen && state.pen.contract_id && state.pen.buyer_supplies_feed);
+  state.feed = buyerFeeds ? 'mixed'
+    : last && last.feed_mode === 'as_purchased' ? 'mixed'
+    : (last && state.brands.some((b) => b.id === last.feed_brand_id)) ? last.feed_brand_id
+    : state.brands[0].id;
+
+  const wrap = $('feedChoices');
+  wrap.textContent = '';
+  const card = (value, title, sub) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'choice__card';
+    btn.setAttribute('data-press', '');
+    btn.dataset.feed = String(value);
+    const span = document.createElement('span');
+    const strong = document.createElement('strong');
+    strong.textContent = title;            // brand names are typed by the owner
+    const em = document.createElement('em');
+    em.textContent = sub;
+    span.append(strong, em);
+    btn.appendChild(span);
+    btn.addEventListener('click', () => { state.feed = value; renderFeedChoice(); });
+    wrap.appendChild(btn);
+  };
+
+  state.brands.forEach((b) => card(b.id, b.name,
+    `${Number(b.bag_size_kg)} kg bags · starter ${money2(b.starter_bag_cost)}, ` +
+    `grower ${money2(b.grower_bag_cost)}, finisher ${money2(b.finisher_bag_cost)} a bag`));
+  card('mixed', 'Several brands',
+    'Feed is costed at what each delivery actually cost. The planner\'s feed prices are not used.');
+  renderFeedChoice();
+}
+
+function renderFeedChoice() {
+  document.querySelectorAll('[data-feed]').forEach((b) =>
+    b.classList.toggle('choice__card--selected', b.dataset.feed === String(state.feed)));
+  const buyerFeeds = !!(state.pen && state.pen.contract_id && state.pen.buyer_supplies_feed);
+  $('feedHint').textContent = state.feed === 'mixed'
+    ? 'Until feed is delivered and logged in the feed store against this cycle, its feed cost reads as nothing.' +
+      (buyerFeeds ? ` ${state.pen.buyer_name} supplies the feed in this pen, so this is the usual choice here.` : '')
+    : 'Every delivery in the feed store still records its own brand and price.';
 }
 
 // Counted so the confirmation names what is actually at stake, rather than
@@ -295,6 +371,21 @@ $('createBtn').addEventListener('click', async () => {
     return;
   }
 
+  // The feed choice is a second call: start_new_cycle is unchanged, so an
+  // older database keeps working. If it fails, the cycle is still started and
+  // the choice can be made on the Assumptions screen.
+  let feedNote = '';
+  if (state.feed !== null && newId) {
+    const mixed = state.feed === 'mixed';
+    const { error: feedErr } = await db.rpc('set_cycle_feed', {
+      p_cycle_id: newId, p_mode: mixed ? 'as_purchased' : 'plan', p_brand_id: mixed ? null : state.feed
+    });
+    feedNote = feedErr
+      ? ' · the feed choice was not saved, set it on Assumptions'
+      : (mixed ? ' · feed costed as bought'
+               : ` · feed: ${state.brands.find((b) => b.id === state.feed).name}`);
+  }
+
   $('doneTitle').textContent = `${label} started`;
   $('doneMeta').textContent =
     `${fmt(birds)} birds · ${age} day grow-out` +
@@ -303,7 +394,8 @@ $('createBtn').addEventListener('click', async () => {
       : '') +
     ($('assumptionsPanel').hidden
       ? ''
-      : ` · costs and prices ${state.assumptions === 'carry' ? 'carried over' : 'from scratch'}`);
+      : ` · costs and prices ${state.assumptions === 'carry' ? 'carried over' : 'from scratch'}`) +
+    feedNote;
   step('done');
   window.scrollTo({ top: 0, behavior: 'auto' });
   void newId;

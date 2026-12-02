@@ -157,6 +157,18 @@ def gather(db, farm, start, end):
     # matched to the store they came out of — the pen the flock is in.
     alerts = db.get("v_feed_alerts", select="*", farm_id=f"eq.{fid}")
     per_pen = bool(alerts) and alerts[0].get("house_id") is not None
+
+    # Feed carried from one pen's store to another's this week. Not spending,
+    # so it is in no total — but it is where feed went, and the report says
+    # so. Only asked for once the table exists (031).
+    r["moves"] = []
+    if per_pen:
+        pen_names = {a["house_id"]: a["pen_name"] for a in alerts}
+        r["moves"] = [dict(m, from_name=pen_names.get(m["from_house_id"], "another pen"),
+                           to_name=pen_names.get(m["to_house_id"], "another pen"))
+                      for m in db.get("feed_transfers", between("moved_on", start, end),
+                                      select="phase,bags,moved_on,from_house_id,to_house_id",
+                                      farm_id=f"eq.{fid}", order="moved_on")]
     # A retired pen's store only matters while there is still feed in it.
     alerts = [a for a in alerts
               if a.get("pen_active") is not False or float(a["on_hand"] or 0) > 0]
@@ -209,18 +221,27 @@ def sections(r):
         kind = {"new": "Fresh bed", "top_up": "Bedding top-up"}.get(b["bedding_kind"], "Bedding")
         qty = f", {num(b['quantity'], 1 if float(b['quantity']) % 1 else 0)} {b['unit'] or ''}".rstrip() if b["quantity"] else ""
         note = (note + " " if note else "") + f"{kind} laid {fmt_day(date.fromisoformat(b['incurred_on']))}{qty}."
+    if r.get("moves"):
+        moved = "; ".join(
+            f"{num(m['bags'])} {m['phase'].lower()} from {m['from_name']} to {m['to_name']} "
+            f"({fmt_day(date.fromisoformat(m['moved_on']))})" for m in r["moves"])
+        note = (note + " " if note else "") + (
+            f"Feed moved between pens: {moved}. Moving feed is not spending, so it is "
+            "in no total here; a bag's cost stays with the pen that bought it.")
     out.append(("week", "Spent this week", rows, note))
 
     if c["compare"]:
-        rows = [(LABELS.get(x["category"], x["category"]),
-                 f"{money(x['actual'])} of {money(x['planned'])}"
-                 + ("  ▲ over" if float(x["actual"]) > float(x["planned"]) + 0.005 else ""))
-                for x in c["compare"]]
+        rows = [(LABELS.get(x["category"], x["category"]), compare_text(x)) for x in c["compare"]]
         spent = sum(float(x["actual"]) for x in c["compare"])
-        plan = sum(float(x["planned"]) for x in c["compare"])
-        rows.append(("Total so far", f"{money(spent)} of {money(plan)}"))
+        plan = planned_total(c["compare"])
+        rows.append(("Total so far", f"{money(spent)}  ·  {money(spent_planned(c['compare']))} of {money(plan)} planned"
+                     if as_bought(c["compare"]) else f"{money(spent)} of {money(plan)}"))
         note = ("Actual so far against the planner's figure for the whole cycle. Processing and the "
                 "last of the feed land near the end, so a cycle normally sits under plan until then.")
+        if as_bought(c["compare"]):
+            note += (" Feed on this cycle is bought as needed from more than one brand, so it has "
+                     "no plan: it counts at what was delivered, and the planner's profit includes "
+                     "only the feed bought so far.")
         # No revenue means the planner has no sale prices for this cycle —
         # quoting its "profit" would present the whole cost as a loss.
         if c["pnl"] and float(c["pnl"]["revenue"] or 0) > 0:
@@ -342,11 +363,42 @@ def chart_week(r):
     return f'<div style="margin:4px 0 10px">{_bar(segs, 14)}</div>'
 
 
+def as_bought(compare):
+    """A cycle fed as bought (032) has no feed plan: its planned feed is None."""
+    return any(x["category"] == "feed" and x["planned"] is None for x in compare)
+
+
+def spent_planned(compare):
+    """Spending on the costs that have a plan — what the plan total compares with."""
+    return sum(float(x["actual"]) for x in compare if x["planned"] is not None)
+
+
+def planned_total(compare):
+    return sum(float(x["planned"]) for x in compare if x["planned"] is not None)
+
+
+def compare_text(x):
+    a = float(x["actual"])
+    if x["planned"] is None:
+        return f"{money(a)} bought as needed"
+    p = float(x["planned"])
+    return f"{money(a)} of {money(p)}" + ("  ▲ over" if a > p + 0.005 else "")
+
+
 def chart_cycle(r):
     """Each cost against its own plan. The left 80% of the track is the plan;
     the right 20% is room to show going over, past a dark tick."""
     out = []
     for x in r["costs"]["compare"]:
+        if x["planned"] is None:
+            # No plan to fill toward: just the figure, and a plain bar.
+            col = CAT_HEX[x["category"]]
+            out.append(
+                f'<tr><td style="padding:8px 0 3px;font-size:13px;color:{INK2}">{e(LABELS[x["category"]])}</td>'
+                f'<td style="padding:8px 0 3px;font-size:13px;text-align:right;color:{INK3}">'
+                f'{e(compare_text(x))}</td></tr>'
+                f'<tr><td colspan="2">{_bar([(100 if float(x["actual"]) > 0 else 0, col)], 8)}</td></tr>')
+            continue
         p, a = float(x["planned"]), float(x["actual"])
         frac = min(a / p, 1.25) if p > 0 else (1.25 if a > 0 else 0)
         under = min(frac, 1) * 100
@@ -365,10 +417,12 @@ def chart_cycle(r):
                 f'<td width="2" style="width:2px"><div style="width:2px;height:14px;background:{INK};font-size:0;line-height:0">&nbsp;</div></td>'
                 f'<td style="width:20%;padding-left:2px">{over_zone}</td></tr>') + '</td></tr>')
     spent = sum(float(x["actual"]) for x in r["costs"]["compare"])
-    plan = sum(float(x["planned"]) for x in r["costs"]["compare"])
+    plan = planned_total(r["costs"]["compare"])
     head = (f'<p style="margin:2px 0 6px;font-size:13px;color:{INK3}">'
             f'<span style="font-size:24px;font-weight:700;color:{INK}">{money(spent)}</span>'
-            f' spent of {money(plan)} planned ({spent / plan * 100 if plan else 0:.0f}%)</p>')
+            + (f' spent · {money(spent_planned(r["costs"]["compare"]))} of {money(plan)} planned, plus feed bought as needed</p>'
+               if as_bought(r["costs"]["compare"]) else
+               f' spent of {money(plan)} planned ({spent / plan * 100 if plan else 0:.0f}%)</p>'))
     key = (f'<p style="margin:8px 0 0;font-size:12px;color:{INK3}">The dark tick is the plan for the whole cycle; '
            f'red past it is spending over plan.</p>')
     return head + _table("".join(out)) + key
@@ -439,10 +493,12 @@ def _tile(label, value, sub=""):
 def render_html(r, secs, app_url):
     c, f, m = r["costs"], r["flock"], r["money"]
     spent = sum(float(x["actual"]) for x in c["compare"])
-    plan = sum(float(x["planned"]) for x in c["compare"])
+    plan = planned_total(c["compare"])
     tiles = _table(
         "<tr>" + _tile("Spent this week", money(sum(c["week"].values())), "feed, bedding and expenses")
-        + _tile("Cycle so far", money(spent), f"of {money(plan)} planned" if plan else "") + "</tr><tr>"
+        + _tile("Cycle so far", money(spent),
+                ("plan excludes feed bought as needed" if as_bought(c["compare"])
+                 else f"of {money(plan)} planned") if plan else "") + "</tr><tr>"
         + _tile("Birds alive", num(f["alive"]) if f else "—",
                 f"{f['week_losses']} lost this week" if f else "no flock this week")
         + _tile("Owed to you", money(m["owed"]), f"{money(m['overdue'])} overdue" if m["overdue"] > 0.005 else "none overdue")

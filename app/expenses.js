@@ -67,7 +67,7 @@ async function boot() {
   // With several pens (030), the costs shown are the selected pen's flock.
   const pens = await loadPens();
   const pen = currentPen(pens);
-  let cycleQuery = db.from('cycles').select('id, label, placed_on, closed_at');
+  let cycleQuery = db.from('cycles').select('id, label, house_id, placed_on, closed_at');
   cycleQuery = pen ? cycleQuery.eq('id', pen.cycle_id)
                    : cycleQuery.order('placed_on', { ascending: false }).limit(1);
   const { data: cycles } = await cycleQuery;
@@ -101,10 +101,93 @@ async function boot() {
   renderWeeks();
   renderRecent();
   renderReportSetting();
+  renderMoves(pens || []);   // not awaited: a note, never a reason to hold the screen
 
   $('formPanel').hidden = state.readOnly || !state.cycle || !!state.cycle.closed_at;
   if (!$('formPanel').hidden && !$('eDate').value) $('eDate').value = today();
   fillBeddingCost();
+}
+
+/* ---------- Feed moved between pens ---------------------------------------- */
+/* A transfer (031) is not spending: nobody paid anything the day the bags
+   were carried across. But the bags were paid for by the pen they left, so
+   the Feed figure of both flocks is off by their value until someone reads
+   it with that in mind. This panel is that reminder: every move in or out of
+   this flock's pen while the flock was in it, valued at what the giving pen
+   last paid for that ration. Hidden when there is nothing to note, and
+   before 031. */
+async function renderMoves(pens) {
+  const panel = $('movesPanel');
+  panel.hidden = true;
+  const c = state.cycle;
+  if (!c || !c.house_id) return;
+
+  let q = db.from('feed_transfers')
+    .select('id, phase, from_house_id, to_house_id, bags, moved_on, notes')
+    .or(`from_house_id.eq.${c.house_id},to_house_id.eq.${c.house_id}`)
+    .gte('moved_on', c.placed_on);
+  if (c.closed_at) q = q.lte('moved_on', c.closed_at.slice(0, 10));
+  const [moves, prices, houses] = await Promise.all([
+    q.order('moved_on', { ascending: false }).order('id', { ascending: false }),
+    db.from('feed_purchases').select('house_id, phase, purchased_on, cost_per_bag')
+      .eq('farm_id', state.farm.id).order('purchased_on', { ascending: false }),
+    db.from('houses').select('id, name').eq('farm_id', state.farm.id)
+  ]);
+  if (moves.error || !moves.data || !moves.data.length) return;
+
+  const names = Object.fromEntries((houses.data || []).map((h) => [h.id, h.name]));
+  pens.forEach((p) => { names[p.house_id] = p.name; });
+  const bought = prices.data || [];
+
+  // What a bag of that ration cost the pen it left: its last delivery on or
+  // before the move, else its first after, else the farm's latest price.
+  const priceOf = (m) => {
+    const same = bought.filter((p) => p.phase === m.phase);
+    const theirs = same.filter((p) => p.house_id === m.from_house_id);
+    const hit = theirs.find((p) => p.purchased_on <= m.moved_on) || theirs[theirs.length - 1] || same[0];
+    return hit ? Number(hit.cost_per_bag) : null;
+  };
+
+  const wrap = $('movesList');
+  wrap.textContent = '';
+  let valueIn = 0, valueOut = 0, bagsIn = 0, bagsOut = 0, unpriced = 0;
+
+  moves.data.forEach((m) => {
+    const out = m.from_house_id === c.house_id;
+    const price = priceOf(m);
+    const value = price === null ? null : price * m.bags;
+    if (out) { bagsOut += m.bags; valueOut += value ?? 0; } else { bagsIn += m.bags; valueIn += value ?? 0; }
+    if (value === null) unpriced += 1;
+
+    const row = document.createElement('div');
+    row.className = 'age-row';
+    row.innerHTML =
+      `<span class="age-row__label">${shortDate(m.moved_on)}</span>
+       <span style="font-size:.8125rem;color:var(--ink-2);min-width:0"></span>
+       <span class="age-row__val tnum">${value === null ? '—' : `${out ? '−' : '+'}${money(value, 0)}`}</span>`;
+    // Pen names and notes are typed by people — text, never markup.
+    row.children[1].textContent =
+      `${num(m.bags)} ${m.phase.toLowerCase()} ${out ? 'to' : 'from'} ` +
+      `${names[out ? m.to_house_id : m.from_house_id] ?? 'another pen'}` +
+      `${price === null ? '' : ` · ${money(price)}/bag`}${m.notes ? ` · ${m.notes}` : ''}`;
+    wrap.appendChild(row);
+  });
+
+  const net = valueIn - valueOut;
+  const bits = [];
+  const worth = (v) => (v > 0 ? `, worth about ${money(v, 0)}` : '');
+  if (bagsIn) bits.push(`${num(bagsIn)} bag${bagsIn === 1 ? '' : 's'} in${worth(valueIn)}`);
+  if (bagsOut) bits.push(`${num(bagsOut)} bag${bagsOut === 1 ? '' : 's'} out${worth(valueOut)}`);
+  $('movesSummary').textContent = `${bits.join('; ')}.`;
+  const nothingPriced = unpriced === moves.data.length;
+  $('movesNote').textContent =
+    'Moving feed is not spending, so none of this is in the figures above: a bag\'s cost stays with the pen that bought it. ' +
+    (nothingPriced ? ''
+      : Math.abs(net) < 0.5 ? 'In and out balance, so the Feed figure is about right.'
+      : net > 0 ? `This flock has had about ${money(net, 0)} more feed than its Feed figure shows.`
+                : `This flock's Feed figure includes about ${money(-net, 0)} of feed that went to other pens.`) +
+    (unpriced ? ' Moves shown with a dash have no delivery price on record to value them at.' : '');
+  panel.hidden = false;
 }
 
 /* ---------- Bedding ------------------------------------------------------- */
@@ -176,6 +259,28 @@ const tipRow = (cat, value) =>
    feed's plan is forty times bedding's, and a shared scale would leave
    bedding an invisible sliver. The dollar figures carry the size; the bar
    carries "how far through its plan". */
+/* One cost with no plan behind it: its figure and a plain bar, no tick. */
+function unplannedRow(svg, t, r, y, W, ROW) {
+  const a = Number(r.actual);
+  const label = el('text', { x: 0, y: y + 13, 'font-size': 12.5, fill: 'var(--ink-2)' }, svg);
+  label.textContent = LABELS[r.category];
+  const val = el('text', { x: W, y: y + 13, 'font-size': 12, 'text-anchor': 'end', fill: 'var(--ink-3)',
+    style: 'font-variant-numeric:tabular-nums' }, svg);
+  val.textContent = `${money(a, 0)} bought as needed`;
+  el('rect', { x: 0, y: y + 20, width: W, height: 10, rx: 5, fill: 'var(--chart-grid)', opacity: .6 }, svg);
+  if (a > 0) el('path', { d: hbar(0, y + 20, W, 10), fill: colour(r.category), opacity: .55 }, svg);
+
+  const hit = el('rect', { x: 0, y, width: W, height: ROW, class: 'chart-hit' }, svg);
+  el('rect', { x: -4, y: y + 1, width: W + 8, height: ROW - 2, rx: 6, class: 'chart-hl' }, svg);
+  const show = () => t.show(
+    `<div class="chart-tip__title">${LABELS[r.category]}</div>` +
+    tipRow(r.category, money(a, 2)) +
+    '<div class="chart-tip__row"><span>Planned</span><span>none, bought as needed</span></div>', W / 2, y);
+  hit.addEventListener('mouseenter', show);
+  hit.addEventListener('click', show);
+  hit.addEventListener('mouseleave', t.hide);
+}
+
 function renderCompare(rows) {
   const svg = $('compareChart');
   svg.querySelectorAll(':scope > :not(desc)').forEach((n) => n.remove());
@@ -186,10 +291,16 @@ function renderCompare(rows) {
     return;
   }
 
-  const planned = rows.reduce((s, r) => s + Number(r.planned), 0);
+  // A cycle fed as bought (032) has no feed plan: that row's planned is null.
+  const unplanned = rows.filter((r) => r.planned == null);
+  const planned = rows.reduce((s, r) => s + Number(r.planned ?? 0), 0);
   const actual = rows.reduce((s, r) => s + Number(r.actual), 0);
+  const actualPlanned = rows.filter((r) => r.planned != null).reduce((s, r) => s + Number(r.actual), 0);
   $('spentTotal').textContent = money(actual, 0);
-  $('spentOf').textContent = `spent of ${money(planned, 0)} planned (${num(planned ? actual / planned * 100 : 0)}%)`;
+  $('spentOf').textContent = unplanned.length
+    ? `spent · ${money(actualPlanned, 0)} of ${money(planned, 0)} planned ` +
+      `(${num(planned ? actualPlanned / planned * 100 : 0)}%), plus feed bought as needed`
+    : `spent of ${money(planned, 0)} planned (${num(planned ? actual / planned * 100 : 0)}%)`;
 
   // Drawn at the panel's real pixel width, so text is true size, not scaled.
   const W = Math.max(260, $('compareWrap').clientWidth || 340), ROW = 40, TICK = W * 0.8;
@@ -198,8 +309,9 @@ function renderCompare(rows) {
   const t = tip('compareWrap', 'compareTip', svg, W);
 
   rows.forEach((r, i) => {
-    const p = Number(r.planned), a = Number(r.actual);
     const y = i * ROW;
+    if (r.planned == null) { unplannedRow(svg, t, r, y, W, ROW); return; }
+    const p = Number(r.planned), a = Number(r.actual);
     const over = a > p + 0.005;
     const frac = p > 0 ? Math.min(a / p, 1.25) : (a > 0 ? 1.25 : 0);
 
@@ -229,6 +341,14 @@ function renderCompare(rows) {
     hit.addEventListener('click', show);
     hit.addEventListener('mouseleave', t.hide);
   });
+
+  if (unplanned.length) {
+    $('compareNote').textContent =
+      'Feed on this cycle is bought as needed, so it has no plan to fill toward: it counts at what the ' +
+      'deliveries logged against it cost. Every other bar fills toward its tick, the planner\'s figure for ' +
+      'the whole cycle. ▲ marks a cost already past its plan.';
+    return;
+  }
 
   // A cycle under plan halfway through is not under plan — most of the cost
   // stack (processing, the last feed) lands at the end. Say so, rather than

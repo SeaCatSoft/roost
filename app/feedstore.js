@@ -37,8 +37,19 @@ const state = {
   stock: [], plan: [], openedThisCycle: {}, alerts: [],
   // 031: one store per pen. pens = the stores that can be opened; pen = the
   // one on screen; penId survives a reload of the data without a page reload.
-  perPen: false, pens: [], pen: null, penId: selectedPenId()
+  perPen: false, pens: [], pen: null, penId: selectedPenId(),
+  // 032: the farm's feed brands (null before 032), and the cycle's own row,
+  // for which brand it was planned on.
+  brands: null, cycleRow: null
 };
+
+const BRAND_FIELDS = [
+  { key: 'bag_size_kg',       label: 'Bag size', unit: 'kg', step: 1 },
+  { key: 'starter_bag_cost',  label: 'Starter',  unit: '$',  step: 0.01 },
+  { key: 'grower_bag_cost',   label: 'Grower',   unit: '$',  step: 0.01 },
+  { key: 'finisher_bag_cost', label: 'Finisher', unit: '$',  step: 0.01 }
+];
+const brandCost = (b, phase) => Number(b[`${phase.toLowerCase()}_bag_cost`]);
 
 const num = (n, d = 0) =>
   Number(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -105,14 +116,15 @@ async function boot() {
   // the moves in and out of it.
   const mine = (q) => (state.pen ? q.eq('house_id', state.pen.house_id) : q);
   const cycleId = state.cycle?.id ?? -1;
-  const [plan, opened, assumptions, purchases, counts, transfers] = await Promise.all([
+  const [plan, opened, assumptions, purchases, counts, transfers, brands, cycleRow] = await Promise.all([
     db.from('v_cycle_feed_by_phase').select('phase, bags').eq('cycle_id', cycleId),
     db.from('feed_bag_openings').select('phase').eq('cycle_id', cycleId),
     db.from('cycle_assumptions')
       .select('bag_size_kg, starter_bag_cost, grower_bag_cost, finisher_bag_cost')
       .eq('cycle_id', cycleId).maybeSingle(),
+    // '*': brand_id (032) may not exist yet.
     mine(db.from('feed_purchases')
-      .select('id, phase, purchased_on, bags, bag_size_kg, cost_per_bag, supplier, created_at')
+      .select('*')
       .eq('farm_id', state.farm.id))
       .order('purchased_on', { ascending: false }).order('id', { ascending: false }).limit(15),
     mine(db.from('feed_stock_counts')
@@ -124,8 +136,12 @@ async function boot() {
           .select('id, phase, from_house_id, to_house_id, bags, moved_on, notes, created_at')
           .or(`from_house_id.eq.${state.pen.house_id},to_house_id.eq.${state.pen.house_id}`)
           .order('moved_on', { ascending: false }).order('id', { ascending: false }).limit(15)
-      : Promise.resolve({ data: [] })
+      : Promise.resolve({ data: [] }),
+    db.from('feed_brands').select('*').eq('farm_id', state.farm.id).order('id'),
+    db.from('cycles').select('*').eq('id', cycleId).maybeSingle()
   ]);
+  state.brands = brands.error ? null : (brands.data || []);
+  state.cycleRow = cycleRow.data || null;
 
   renderFeedAlerts($('feedAlerts'), alerts, { linkToStore: false });
   renderAlertSetting();
@@ -144,6 +160,7 @@ async function boot() {
   $('countPanel').hidden = state.readOnly;
   $('transferPanel').hidden = state.readOnly || state.pens.length < 2;
   if (!state.readOnly) fillForms(purchases.data || []);
+  renderBrands();
   renderRecent(purchases.data || [], counts.data || [], transfers.data || []);
 }
 
@@ -390,6 +407,16 @@ function plannedCost(phase) {
    same way each time — falling back to the planner's own figures. */
 function prefillDelivery() {
   const phase = $('dPhase').value;
+
+  // A brand on the list prices the bag from its list. Change the list when
+  // the mill changes its prices; change the box for a one-off.
+  const brand = chosenBrand();
+  if (brand) {
+    $('dSize').value = Number(brand.bag_size_kg);
+    $('dCost').value = brandCost(brand, phase).toFixed(2);
+    return;
+  }
+
   // This pen's last delivery of the ration; failing that, the most recent
   // one anywhere on the farm — the supplier's price is the same in any pen.
   const last = stockRow(phase).last_bought_on
@@ -402,9 +429,59 @@ function prefillDelivery() {
   $('dCost').value = cost != null ? Number(cost).toFixed(2) : '';
 }
 
+const chosenBrand = () =>
+  (state.brands || []).find((b) => String(b.id) === $('dBrand').value) || null;
+
+/* The brand picker: active brands, then "Other". It opens on the brand the
+   flock in this pen is planned on, else the brand last delivered here. */
+function fillBrands(purchases) {
+  const active = (state.brands || []).filter((b) => b.active);
+  $('dBrandField').hidden = !active.length;
+  if (!active.length) return;
+
+  const keep = $('dBrand').value;
+  const opts = active.map((b) => {
+    const o = document.createElement('option');
+    o.value = b.id;
+    o.textContent = `${b.name} (${Number(b.bag_size_kg)} kg)`;
+    return o;
+  });
+  const other = document.createElement('option');
+  other.value = '';
+  other.textContent = 'Other brand';
+  $('dBrand').replaceChildren(...opts, other);
+
+  const planned = state.cycleRow?.feed_mode === 'plan' ? state.cycleRow.feed_brand_id : null;
+  const lastHere = purchases.find((p) => p.brand_id)?.brand_id;
+  const pick = [keep, planned, lastHere, active[0].id]
+    .map((v) => (v == null ? '' : String(v)))
+    .find((v) => v && active.some((b) => String(b.id) === v));
+  $('dBrand').value = pick ?? '';
+  brandHint();
+}
+
+function brandHint() {
+  const b = chosenBrand();
+  const c = state.cycleRow;
+  let hint = '';
+  if (c && c.feed_mode === 'as_purchased') {
+    hint = `${state.cycle.label} is costed as bought, so this delivery's price is what its feed costs.`;
+  } else if (b && c && c.feed_brand_id && c.feed_brand_id !== b.id) {
+    const planned = (state.brands || []).find((x) => x.id === c.feed_brand_id);
+    hint = planned
+      ? `${state.cycle.label} is planned on ${planned.name}. This delivery still counts at its own price.`
+      : '';
+  } else if (!b) {
+    hint = 'Enter the bag size and price as charged. Add the brand to the list below to keep its prices.';
+  }
+  $('dBrandHint').textContent = hint;
+}
+$('dBrand').addEventListener('change', () => { brandHint(); prefillDelivery(); });
+
 function fillForms(purchases) {
   $('dDate').value = today();
   $('cDate').value = today();
+  fillBrands(purchases);
   prefillDelivery();
   fillTransferForm();
 
@@ -438,14 +515,15 @@ $('deliveryBtn').addEventListener('click', async () => {
     bags,
     bag_size_kg: size,
     cost_per_bag: cost,
-    supplier: $('dSupplier').value.trim() || null
+    supplier: $('dSupplier').value.trim() || null,
+    ...(state.brands && state.brands.length ? { brand_id: chosenBrand()?.id ?? null } : {})
   });
 
   btn.disabled = false; btn.textContent = 'Log delivery';
   if (error) { showError(error.message); return; }
 
   $('dBags').value = '';
-  showOk(`${bagsWord(bags)} of ${phase.toLowerCase()} logged${
+  showOk(`${bagsWord(bags)} of ${chosenBrand() ? `${chosenBrand().name} ` : ''}${phase.toLowerCase()} logged${
     state.pens.length > 1 ? ` to ${state.pen.name}` : ''} — ${money(bags * cost)}.`);
   await boot();
 });
@@ -568,6 +646,147 @@ $('transferBtn').addEventListener('click', async () => {
   await boot();
 });
 
+/* ---------- Feed brands ----------------------------------------------------- */
+/* Everyone sees the list; only an owner changes it (032 policies). A brand
+   that has been used is retired rather than deleted, so the cycles and
+   deliveries that name it keep their name. */
+function brandInputs(grid, values) {
+  grid.textContent = '';
+  const inputs = {};
+  BRAND_FIELDS.forEach((f) => {
+    const row = document.createElement('label');
+    row.className = 'setting';
+    row.innerHTML =
+      `<span class="setting__label">${f.label}</span>
+       <span class="setting__input">${f.unit === '$' ? '<span class="setting__unit">$</span>' : ''}
+         <input type="number" inputmode="decimal" min="0" step="${f.step}">
+         ${f.unit === 'kg' ? '<span class="setting__unit">kg</span>' : ''}</span>`;
+    const input = row.querySelector('input');
+    if (values) input.value = f.unit === '$' ? Number(values[f.key]).toFixed(2) : Number(values[f.key]);
+    input.disabled = !state.isOwner;
+    inputs[f.key] = input;
+    grid.appendChild(row);
+  });
+  return inputs;
+}
+
+function readBrand(inputs) {
+  const out = {};
+  for (const f of BRAND_FIELDS) {
+    const v = Number(inputs[f.key].value);
+    if (inputs[f.key].value === '' || !Number.isFinite(v) || v < 0 || (f.unit === 'kg' && v <= 0)) {
+      showError(`${f.label}: enter ${f.unit === 'kg' ? 'the bag size in kg' : 'a price per bag, 0 or more'}.`);
+      return null;
+    }
+    out[f.key] = v;
+  }
+  return out;
+}
+
+function renderBrands() {
+  const panel = $('brandsPanel');
+  panel.hidden = !state.brands || (!state.brands.length && !state.isOwner);
+  if (panel.hidden) return;
+
+  const wrap = $('brandsList');
+  wrap.textContent = '';
+  if (!state.brands.length) {
+    wrap.innerHTML = '<p class="caption">No brands yet. Add the feeds you buy, and each delivery and cycle can name one.</p>';
+  }
+
+  state.brands.forEach((b) => {
+    const box = document.createElement('div');
+    box.style.cssText = 'padding:.9rem 0;border-top:1px solid color-mix(in srgb, var(--ink) 10%, transparent)';
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;gap:.6rem;margin-bottom:.6rem';
+    const name = document.createElement('strong');
+    name.textContent = b.name;
+    name.style.flex = '1';
+    head.appendChild(name);
+    if (!b.active) {
+      const tag = document.createElement('span');
+      tag.className = 'pen-badge';
+      tag.textContent = 'Retired';
+      head.appendChild(tag);
+    }
+    box.appendChild(head);
+
+    const grid = document.createElement('div');
+    grid.className = 'setting-grid';
+    const inputs = brandInputs(grid, b);
+    box.appendChild(grid);
+
+    if (state.isOwner) {
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;gap:.5rem;margin-top:.75rem;flex-wrap:wrap';
+
+      const save = document.createElement('button');
+      save.type = 'button';
+      save.className = 'chip-btn';
+      save.setAttribute('data-press', '');
+      save.textContent = 'Save prices';
+      save.addEventListener('click', async () => {
+        showError(null); showOk(null);
+        const values = readBrand(inputs);
+        if (!values) return;
+        save.disabled = true;
+        const { error } = await db.from('feed_brands').update(values).eq('id', b.id);
+        save.disabled = false;
+        if (error) { showError(error.message); return; }
+        showOk(`${b.name} saved. Open cycles planned on it now use these figures.`);
+        await boot();
+      });
+
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'chip-btn';
+      toggle.setAttribute('data-press', '');
+      toggle.textContent = b.active ? 'Retire' : 'Bring back';
+      toggle.addEventListener('click', async () => {
+        showError(null); showOk(null);
+        const { error } = await db.from('feed_brands').update({ active: !b.active }).eq('id', b.id);
+        if (error) { showError(error.message); return; }
+        showOk(b.active
+          ? `${b.name} retired. It is no longer offered, and past records still name it.`
+          : `${b.name} is back on the list.`);
+        await boot();
+      });
+
+      actions.append(save, toggle);
+      box.appendChild(actions);
+    }
+    wrap.appendChild(box);
+  });
+
+  $('brandAdd').hidden = !state.isOwner;
+  if (state.isOwner && !$('bNewGrid').children.length) {
+    state.newBrand = brandInputs($('bNewGrid'), null);
+  }
+}
+
+$('bAddBtn').addEventListener('click', async () => {
+  showError(null); showOk(null);
+  const name = $('bName').value.trim();
+  if (!name) { showError('Give the brand a name.'); return; }
+  if ((state.brands || []).some((b) => b.name.trim().toLowerCase() === name.toLowerCase())) {
+    showError(`${name} is already on the list.`);
+    return;
+  }
+  const values = readBrand(state.newBrand);
+  if (!values) return;
+
+  const btn = $('bAddBtn');
+  btn.disabled = true;
+  const { error } = await db.from('feed_brands').insert({ farm_id: state.farm.id, name, ...values });
+  btn.disabled = false;
+  if (error) { showError(error.message); return; }
+
+  $('bName').value = '';
+  Object.values(state.newBrand).forEach((i) => { i.value = ''; });
+  showOk(`${name} added.`);
+  await boot();
+});
+
 /* ---------- Recent -------------------------------------------------------- */
 function renderRecent(purchases, counts, transfers) {
   const items = [
@@ -589,8 +808,11 @@ function renderRecent(purchases, counts, transfers) {
     el.className = state.readOnly ? 'age-row' : 'age-row age-row--removable';
 
     const movedOut = kind === 'move' && row.from_house_id === state.pen.house_id;
+    const brand = kind === 'delivery' && row.brand_id
+      ? (state.brands || []).find((b) => b.id === row.brand_id)?.name : null;
+    const from = [brand, row.supplier && row.supplier !== brand ? row.supplier : null].filter(Boolean).join(' · ');
     const what = kind === 'delivery'
-      ? `${row.phase} delivered · ${money(row.cost_per_bag)}/bag${row.supplier ? ` · ${row.supplier}` : ''}`
+      ? `${row.phase} delivered · ${money(row.cost_per_bag)}/bag${from ? ` · ${from}` : ''}`
       : kind === 'count'
         ? `${row.phase} counted`
         : `${row.phase} moved ${movedOut ? `to ${penName(row.to_house_id)}` : `from ${penName(row.from_house_id)}`}${

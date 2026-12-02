@@ -97,6 +97,12 @@
         cycle's feed can be checked later against what was paid.
       </p>
 
+      <div class="field" id="dBrandField" hidden>
+        <label for="dBrand">Brand</label>
+        <select id="dBrand"></select>
+        <span class="field__hint" id="dBrandHint"></span>
+      </div>
+
       <div class="setting-grid">
         <label class="setting">
           <span class="setting__label">Ration</span>
@@ -214,6 +220,28 @@
 
       <button class="btn btn--primary" type="button" id="transferBtn" data-press
               style="width:100%;min-height:46px;margin-top:.5rem">Move feed</button>
+    </section>
+
+    <!-- ===== Feed brands (032) ===== -->
+    <section class="panel" id="brandsPanel" hidden>
+      <h2 class="panel__title">Feed brands</h2>
+      <p class="caption" style="margin-top:.25rem;margin-bottom:1rem" id="brandsIntro">
+        Each brand's bag size and list price per bag. A cycle planned on a brand
+        takes its figures from here, so a new price reaches every open cycle on
+        that brand. Finished cycles keep the prices they had.
+      </p>
+      <div id="brandsList"></div>
+
+      <div id="brandAdd" hidden style="margin-top:1.25rem">
+        <h3 class="panel__title" style="font-size:.9375rem;margin-bottom:.75rem">Add a brand</h3>
+        <div class="field">
+          <label for="bName">Name</label>
+          <input id="bName" type="text" maxlength="60" placeholder="e.g. Pelican Mills">
+        </div>
+        <div class="setting-grid" id="bNewGrid"></div>
+        <button class="btn btn--glass" type="button" id="bAddBtn" data-press
+                style="width:100%;min-height:42px;margin-top:1rem">Add brand</button>
+      </div>
     </section>
 
     <!-- ===== Alert window ===== -->

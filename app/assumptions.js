@@ -81,8 +81,13 @@ const GROUPS = [
 
 const state = {
   cycle: null, assumptions: null, curve: [], mix: [], lines: [],
-  dirty: false, saved: null
+  dirty: false, saved: null,
+  // 032: how this cycle's feed is costed. brands is null before 032.
+  feedMode: 'plan', brandId: null, brands: null, boughtFeed: 0, isOwner: false
 };
+
+const PRICE_KEYS = ['starter_bag_cost', 'grower_bag_cost', 'finisher_bag_cost'];
+const brand = () => (state.brands || []).find((b) => b.id === state.brandId) || null;
 
 const n2 = (v, d = 2) =>
   Number(v ?? 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -101,12 +106,22 @@ async function boot() {
 
   $('cycleLabel').textContent = state.cycle.label;
 
-  const [aRes, cRes, mRes, lRes] = await Promise.all([
+  const [aRes, cRes, mRes, lRes, cycRes, bRes, fRes, role] = await Promise.all([
     db.from('cycle_assumptions').select('*').eq('cycle_id', state.cycle.id).maybeSingle(),
     db.from('feed_intake_curve').select('*').eq('cycle_id', state.cycle.id).order('week'),
     db.from('cycle_product_mix').select('*').eq('cycle_id', state.cycle.id),
-    db.from('product_lines').select('*').order('sort_order')
+    db.from('product_lines').select('*').order('sort_order'),
+    db.from('cycles').select('*').eq('id', state.cycle.id).maybeSingle(),
+    db.from('feed_brands').select('*').order('id'),
+    db.from('feed_purchases').select('bags, cost_per_bag').eq('cycle_id', state.cycle.id),
+    myRole()
   ]);
+
+  state.isOwner = role === 'owner';
+  state.brands = bRes.error ? null : (bRes.data || []);
+  state.feedMode = cycRes.data?.feed_mode || 'plan';
+  state.brandId = cycRes.data?.feed_brand_id ?? null;
+  state.boughtFeed = (fRes.data || []).reduce((s, p) => s + Number(p.bags) * Number(p.cost_per_bag), 0);
 
   if (aRes.error || !aRes.data) {
     showError('This cycle has no assumptions row, so there is nothing to edit.');
@@ -121,7 +136,7 @@ async function boot() {
   renderForm();
   recalc();
 
-  if (!canEdit(await myRole())) {
+  if (!canEdit(role)) {
     lockForViewer(document.querySelector('.app-shell'),
       'You have view-only access. These figures drive the model, but only an owner or member can change them.');
   }
@@ -147,6 +162,8 @@ function renderGroup(group) {
     (group.hint ? `<p class="caption" style="margin-top:.25rem">${group.hint}</p>` : '');
   panel.appendChild(head);
 
+  if (group.title === 'Feed') panel.appendChild(renderFeedChoice(head));
+
   const grid = document.createElement('div');
   grid.className = 'setting-grid';
 
@@ -167,6 +184,14 @@ function renderGroup(group) {
        </span>`;
 
     const input = row.querySelector('input');
+    // On a brand, the bag size and prices are the brand's (032), changed on
+    // its price list. Fed as bought, the prices are not used at all; the bag
+    // size still says how many bags the plan needs.
+    if ((brand() && state.feedMode === 'plan' && (f.key === 'bag_size_kg' || PRICE_KEYS.includes(f.key)))
+        || (state.feedMode === 'as_purchased' && PRICE_KEYS.includes(f.key))) {
+      input.disabled = true;
+      row.style.opacity = '.55';
+    }
     input.addEventListener('input', () => {
       const v = input.value === '' ? null : Number(input.value);
       if (v === null || !Number.isFinite(v)) return;
@@ -182,6 +207,68 @@ function renderGroup(group) {
 
   panel.appendChild(grid);
   return panel;
+}
+
+/* How this cycle's feed is costed: on one brand, or as bought. Hidden before
+   032 and for a farm with no brands. Changing it saves at once — it rewrites
+   the feed figures below — so it waits until other edits are saved. */
+function renderFeedChoice(head) {
+  const box = document.createElement('div');
+  const brands = (state.brands || []).filter((b) => b.active || b.id === state.brandId);
+  if (!state.brands || !brands.length) return box;
+
+  box.className = 'field';
+  box.style.marginTop = '1rem';
+  box.innerHTML = '<label for="feedChoice">Feed for this cycle</label><select id="feedChoice"></select>' +
+    '<span class="field__hint" id="feedChoiceHint"></span>';
+  const sel = box.querySelector('select');
+
+  const add = (value, text) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = text;           // brand names are typed by the owner
+    sel.appendChild(o);
+  };
+  brands.forEach((b) => add(`brand:${b.id}`, `${b.name} (${Number(b.bag_size_kg)} kg bags)`));
+  add('mixed', 'Several brands, costed as bought');
+  if (state.feedMode === 'plan' && !brand()) add('typed', 'Prices typed below');
+
+  sel.value = state.feedMode === 'as_purchased' ? 'mixed' : (brand() ? `brand:${state.brandId}` : 'typed');
+  sel.disabled = !state.isOwner;
+
+  const b = brand();
+  const hint = box.querySelector('#feedChoiceHint');
+  if (state.feedMode === 'as_purchased') {
+    hint.textContent = `Feed counts at what the deliveries logged against this cycle cost — ` +
+      `${money(state.boughtFeed)} so far. The prices below are not used. Bag size still sets how many bags the plan needs.`;
+    head.querySelector('.caption')?.remove();
+  } else if (b) {
+    hint.textContent = `Bag size and prices come from the ${b.name} price list, on the Feed store screen. ` +
+      'Change them there and every open cycle on this brand follows.';
+  } else {
+    hint.textContent = 'Choose a brand to take its bag size and prices, or several brands to cost feed as bought.';
+  }
+
+  sel.addEventListener('change', async () => {
+    showError(null);
+    const was = state.feedMode === 'as_purchased' ? 'mixed' : (brand() ? `brand:${state.brandId}` : 'typed');
+    if (sel.value === 'typed') return;
+    if (state.dirty) {
+      sel.value = was;
+      showError('Save your other changes first. Changing the feed saves straight away and reloads the figures.');
+      return;
+    }
+    sel.disabled = true;
+    const mixed = sel.value === 'mixed';
+    const { error } = await db.rpc('set_cycle_feed', {
+      p_cycle_id: state.cycle.id,
+      p_mode: mixed ? 'as_purchased' : 'plan',
+      p_brand_id: mixed ? null : Number(sel.value.split(':')[1])
+    });
+    if (error) { sel.value = was; sel.disabled = false; showError(error.message); return; }
+    await boot();
+  });
+  return box;
 }
 
 function renderCurve() {
@@ -333,6 +420,8 @@ function model() {
     bags += b;
     feedCost += b * (bagCost[p] || 0);
   });
+  // Fed as bought (032): the cost is the deliveries, as in v_cycle_costs.
+  if (state.feedMode === 'as_purchased') feedCost = state.boughtFeed;
 
   // Revenue
   let revenue = 0;
@@ -381,6 +470,7 @@ function recalc() {
   $('oNote').textContent =
     `${m.birdsSold.toLocaleString('en-US')} birds sold · ${n2(m.totalFeedKg, 0)} kg feed · ` +
     `${m.bags} bags · FCR ${n2(m.fcr, 2)} · ` +
+    (state.feedMode === 'as_purchased' ? `feed ${money(state.boughtFeed)} bought so far · ` : '') +
     (gap >= 0
       ? `${n2(gap, 2)} a pound clear`
       : `${n2(Math.abs(gap), 2)} a pound short`);

@@ -1,7 +1,7 @@
 -- =============================================================================
 -- Roost — migration audit
 --
--- Not a migration. Checks which of 001-031 have actually been applied, by
+-- Not a migration. Checks which of 001-032 have actually been applied, by
 -- looking for one distinctive object each creates. Run this any time you are
 -- unsure what state the database is in.
 --
@@ -85,6 +85,10 @@ select * from (values
                            and exists (select 1 from information_schema.columns
                                         where table_name='v_feed_stock' and column_name='house_id')
                            and exists (select 1 from information_schema.columns
-                                        where table_name='feed_alert_emails' and column_name='house_id'))
+                                        where table_name='feed_alert_emails' and column_name='house_id')),
+  ('032_feed_brands',          to_regclass('public.feed_brands') is not null
+                           and to_regprocedure('public.set_cycle_feed(bigint,text,bigint)') is not null
+                           and exists (select 1 from information_schema.columns
+                                        where table_name='feed_purchases' and column_name='brand_id'))
 ) as t(migration, applied)
 order by migration;

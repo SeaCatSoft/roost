@@ -15,6 +15,7 @@ import {
   db, isConfigured, $, today, daysBetween, banner, loadOpenCycle,
   loadPens, selectedPenId, selectPen, contractPriceText
 } from './db.js';
+import { createContractForm } from './contractform.js';
 
 const screens = { setup: $('setupScreen'), auth: $('authScreen'), app: $('appScreen') };
 const show = (n) => Object.entries(screens).forEach(([k, el]) => { el.hidden = k !== n; });
@@ -30,7 +31,10 @@ const state = {
   farmId: null, current: null, pen: null, pens: null, disposal: 'archive', assumptions: 'carry',
   // 032: the farm's feed brands, and the choice for this cycle — a brand's id,
   // or 'mixed' for feed costed as bought. brands is null before 032.
-  brands: null, feed: null
+  brands: null, feed: null, feedBase: null, feedTouched: false,
+  // 030: whose flock this is. 'own' or 'contract'; form is the shared
+  // contract form, built once the farm's customers are known.
+  owner: 'own', form: null, customers: []
 };
 
 const money2 = (n) => `$${Number(n).toFixed(2)}`;
@@ -96,7 +100,7 @@ async function boot() {
         .eq('id', state.pen.cycle_id).maybeSingle();
       state.current = data || null;
     }
-    renderPenChoice();
+    renderPens();
   } else {
     try {
       state.current = await loadOpenCycle();
@@ -124,35 +128,81 @@ async function boot() {
 }
 
 /* ---------- Which pen ------------------------------------------------------ */
-function renderPenChoice() {
-  const sel = $('penSelect');
-  sel.textContent = '';
-  state.pens.forEach((p) => {
-    const o = document.createElement('option');
-    o.value = p.house_id;
-    o.textContent = p.cycle_id ? `${p.name} — ${p.cycle_label} is in it` : `${p.name} — empty`;
-    o.selected = p.house_id === state.pen.house_id;
-    sel.appendChild(o);
-  });
-  $('penField').hidden = state.pens.length < 2 && !state.pen.contract_id;
-  sel.disabled = state.pens.length < 2;
+/* One card per pen, shown above both steps, so a farm whose pens are all full
+   can still choose which flock to replace. Picking one reloads on that pen. */
+function renderPens() {
+  $('penPanel').hidden = state.pens.length < 2;
+  if ($('penPanel').hidden) return;
 
-  // Say so up front when the flock about to be started is somebody else's,
-  // and where the terms are set: contracts belong to the pen, not the cycle.
-  const hint = $('penHint');
-  hint.textContent = state.pen.contract_id
-    ? `Under contract to ${state.pen.buyer_name}, at ${contractPriceText(state.pen)}. This cycle will be raised on those terms. `
-    : (state.pens.length > 1 ? 'Your own pen. ' : '');
-  const a = document.createElement('a');
-  a.href = 'pens.html';
-  a.textContent = state.pen.contract_id ? 'Change the contract' : 'Put this pen under contract';
-  a.style.textDecoration = 'underline';
-  hint.appendChild(a);
+  const wrap = $('penChoices');
+  wrap.textContent = '';
+  state.pens.forEach((p) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'choice__card' + (p.house_id === state.pen.house_id ? ' choice__card--selected' : '');
+    btn.setAttribute('data-press', '');
+    btn.setAttribute('aria-pressed', String(p.house_id === state.pen.house_id));
+    const span = document.createElement('span');
+    const strong = document.createElement('strong');
+    strong.textContent = p.name;              // typed by the owner: text, not markup
+    const em = document.createElement('em');
+    const day = p.cycle_id ? Math.max(1, daysBetween(p.placed_on, today()) + 1) : null;
+    em.textContent = [
+      p.cycle_id ? `${p.cycle_label} is in it, day ${day}` : 'Empty',
+      p.contract_id ? `under contract to ${p.buyer_name}` : 'your own'
+    ].join(' · ');
+    span.append(strong, em);
+    btn.appendChild(span);
+    btn.addEventListener('click', () => {
+      if (p.house_id === state.pen.house_id) return;
+      window.location.href = `start.html?pen=${p.house_id}`;
+    });
+    wrap.appendChild(btn);
+  });
 }
 
-$('penSelect').addEventListener('change', () => {
-  window.location.href = `start.html?pen=${$('penSelect').value}`;
-});
+/* ---------- Own flock, or under contract -------------------------------------- */
+/* The contract belongs to the pen (030): terms set here stay with the pen
+   for the flocks after this one, until changed here or on the Pens screen.
+   They are saved only when the cycle is started. */
+async function prepareContract() {
+  $('contractPanel').hidden = !state.pen;
+  if (!state.pen) return;
+
+  if (!state.form) {
+    const { data } = await db.from('customers').select('id, name').eq('active', true).order('name');
+    state.customers = data || [];
+    state.form = createContractForm($('contractFields'), {
+      customers: state.customers,
+      onChange: () => { if (state.brands) applyFeedDefault(); }
+    });
+  }
+  state.form.set(state.pen.contract_id ? state.pen : {});
+  setOwner(state.pen.contract_id ? 'contract' : 'own');
+}
+
+function setOwner(v) {
+  state.owner = v;
+  document.querySelectorAll('[data-segment="owner"] button').forEach((b) =>
+    b.setAttribute('aria-pressed', String(b.getAttribute('data-value') === v)));
+  $('contractFields').hidden = v !== 'contract';
+
+  const p = state.pen;
+  const name = state.pens && state.pens.length > 1 ? p.name : 'this pen';
+  $('contractHint').textContent = v === 'contract'
+    ? (p.contract_id
+        ? `${name} is under contract to ${p.buyer_name} at ${contractPriceText(p)}. Change the terms below, or leave them as they are. Changed terms stay with the pen for later flocks too.`
+        : `The terms are saved with ${name} and carry on to later flocks there, until you change them.`)
+    : (p.contract_id
+        ? `${name} is under contract to ${p.buyer_name} now. Starting your own flock ends that contract; flocks already raised under it keep its terms.`
+        : 'You buy the chicks and feed, and sell the birds yourself.');
+  if (state.brands) applyFeedDefault();
+}
+
+document.querySelectorAll('[data-segment="owner"] button').forEach((b) =>
+  b.addEventListener('click', () => setOwner(b.getAttribute('data-value'))));
+
+const buyerFeeds = () => state.owner === 'contract' && !!state.form && state.form.buyerFeeds();
 
 /* ---------- Choices ------------------------------------------------------- */
 $('continueBtn').addEventListener('click', () => { window.location.href = 'check.html'; });
@@ -245,6 +295,7 @@ async function prepareForm() {
     $('freshNote').hidden = true;
   }
 
+  await prepareContract();
   await prepareFeed();
   updateCreateButton();
 }
@@ -264,14 +315,14 @@ async function prepareFeed() {
   if ($('feedPanel').hidden) { state.feed = null; return; }
 
   // Start where the last cycle was — the usual case is the same feed again.
-  // A buyer who supplies the feed charges per delivery, so a contract pen
-  // like that starts on "as bought".
+  // A buyer who supplies the feed charges per delivery, so a contract like
+  // that starts on "as bought" (applyFeedDefault).
   const last = prev.data && prev.data[0];
-  const buyerFeeds = !!(state.pen && state.pen.contract_id && state.pen.buyer_supplies_feed);
-  state.feed = buyerFeeds ? 'mixed'
-    : last && last.feed_mode === 'as_purchased' ? 'mixed'
+  state.feedBase = last && last.feed_mode === 'as_purchased' ? 'mixed'
     : (last && state.brands.some((b) => b.id === last.feed_brand_id)) ? last.feed_brand_id
     : state.brands[0].id;
+  state.feedTouched = false;
+  state.feed = buyerFeeds() ? 'mixed' : state.feedBase;
 
   const wrap = $('feedChoices');
   wrap.textContent = '';
@@ -288,7 +339,7 @@ async function prepareFeed() {
     em.textContent = sub;
     span.append(strong, em);
     btn.appendChild(span);
-    btn.addEventListener('click', () => { state.feed = value; renderFeedChoice(); });
+    btn.addEventListener('click', () => { state.feed = value; state.feedTouched = true; renderFeedChoice(); });
     wrap.appendChild(btn);
   };
 
@@ -300,13 +351,20 @@ async function prepareFeed() {
   renderFeedChoice();
 }
 
+/* Follows the contract until the feed is picked by hand: ticking "the buyer
+   supplies the feed" moves it to "as bought", unticking moves it back. */
+function applyFeedDefault() {
+  if (state.feedTouched || $('feedPanel').hidden) return;
+  state.feed = buyerFeeds() ? 'mixed' : state.feedBase;
+  renderFeedChoice();
+}
+
 function renderFeedChoice() {
   document.querySelectorAll('[data-feed]').forEach((b) =>
     b.classList.toggle('choice__card--selected', b.dataset.feed === String(state.feed)));
-  const buyerFeeds = !!(state.pen && state.pen.contract_id && state.pen.buyer_supplies_feed);
   $('feedHint').textContent = state.feed === 'mixed'
     ? 'Until feed is delivered and logged in the feed store against this cycle, its feed cost reads as nothing.' +
-      (buyerFeeds ? ` ${state.pen.buyer_name} supplies the feed in this pen, so this is the usual choice here.` : '')
+      (buyerFeeds() ? ' The buyer supplies the feed, so this is the usual choice here.' : '')
     : 'Every delivery in the feed store still records its own brand and price.';
 }
 
@@ -337,6 +395,15 @@ $('createBtn').addEventListener('click', async () => {
   if (!birds || birds <= 0) { showError('Birds placed must be a positive number.'); return; }
   if (!placed) { showError('Pick the date the birds were placed.'); return; }
 
+  // Checked before anything is changed, so a missing price never leaves the
+  // old flock closed and the new one not started.
+  let contract = null;
+  if (state.pen && state.owner === 'contract') {
+    const r = state.form.read();
+    if (r.error) { showError(`Contract: ${r.error}`); return; }
+    contract = r.args;
+  }
+
   btn.disabled = true;
   btn.textContent = 'Starting…';
 
@@ -349,6 +416,31 @@ $('createBtn').addEventListener('click', async () => {
       btn.disabled = false;
       updateCreateButton();
       showError(`Could not ${state.disposal === 'delete' ? 'delete' : 'close'} ${state.current.label}: ${error.message}`);
+      return;
+    }
+    // Done, whatever happens next: a second press must not try it again.
+    state.closedNote = ` · ${state.current.label} ${state.disposal === 'delete' ? 'deleted' : 'closed and kept'}`;
+    state.current = null;
+    $('disposalPanel').hidden = true;
+    updateCreateButton();
+  }
+
+  // The contract, after the old flock is out of the pen (saving terms moves
+  // the open flock in the pen onto them) and before the new one goes in (it
+  // picks up the pen's contract as it is created).
+  if (state.pen) {
+    let res = null;
+    if (contract && !state.form.sameAs(state.pen)) {
+      res = await db.rpc('save_pen_contract', { p_house_id: state.pen.house_id, ...contract });
+    } else if (!contract && state.pen.contract_id) {
+      res = await db.rpc('end_pen_contract', { p_house_id: state.pen.house_id });
+    }
+    if (res && res.error) {
+      btn.disabled = false;
+      updateCreateButton();
+      showError(`Could not save the contract: ${res.error.message}` +
+        (state.closedNote ? ` The old flock is already ${state.disposal === 'delete' ? 'deleted' : 'closed'}; ` +
+          'fix the contract and press Start again.' : ''));
       return;
     }
   }
@@ -389,13 +481,14 @@ $('createBtn').addEventListener('click', async () => {
   $('doneTitle').textContent = `${label} started`;
   $('doneMeta').textContent =
     `${fmt(birds)} birds · ${age} day grow-out` +
-    (state.current
-      ? ` · ${state.current.label} ${state.disposal === 'delete' ? 'deleted' : 'closed and kept'}`
-      : '') +
+    (state.pen && state.pens && state.pens.length > 1 ? ` · in ${state.pen.name}` : '') +
+    (state.pen ? (contract ? ` · under contract to ${contract.p_buyer_name}` : ' · your own flock') : '') +
+    (state.closedNote || '') +
     ($('assumptionsPanel').hidden
       ? ''
       : ` · costs and prices ${state.assumptions === 'carry' ? 'carried over' : 'from scratch'}`) +
     feedNote;
+  $('penPanel').hidden = true;
   step('done');
   window.scrollTo({ top: 0, behavior: 'auto' });
   void newId;

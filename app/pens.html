@@ -69,71 +69,7 @@
       <h2 class="panel__title" id="contractTitle">Contract</h2>
       <p class="caption" style="margin-top:.25rem;margin-bottom:1rem" id="contractIntro"></p>
 
-      <div class="field">
-        <label for="kBuyer">Buyer</label>
-        <input id="kBuyer" type="text" list="buyerList" placeholder="Who takes the birds">
-        <datalist id="buyerList"></datalist>
-        <span class="field__hint">Pick one of your customers or type a new name.</span>
-      </div>
-
-      <div class="field">
-        <label>They pay</label>
-        <div class="segment" data-segment="basis">
-          <button type="button" data-value="per_lb" aria-pressed="true" data-press>Per lb live</button>
-          <button type="button" data-value="per_kg" aria-pressed="false" data-press>Per kg live</button>
-          <button type="button" data-value="per_bird" aria-pressed="false" data-press>Per bird</button>
-        </div>
-      </div>
-
-      <div class="setting-grid">
-        <label class="setting">
-          <span class="setting__label">Price</span>
-          <span class="setting__input">
-            <span class="setting__unit">$</span>
-            <input id="kPrice" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00">
-            <span class="setting__unit" id="kPriceUnit">per lb</span>
-          </span>
-        </label>
-      </div>
-
-      <div class="field" style="margin-top:1.25rem">
-        <label>The buyer supplies</label>
-        <label style="display:flex;gap:.6rem;align-items:center;cursor:pointer;margin-top:.35rem">
-          <input id="kChicks" type="checkbox" style="width:18px;height:18px;flex:none">
-          <span>The chicks</span>
-        </label>
-        <div class="setting-grid" id="kChickRow" hidden style="margin:.5rem 0 .25rem 1.7rem">
-          <label class="setting">
-            <span class="setting__label">Charge per chick</span>
-            <span class="setting__input">
-              <span class="setting__unit">$</span>
-              <input id="kChickCharge" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00">
-            </span>
-          </label>
-        </div>
-        <label style="display:flex;gap:.6rem;align-items:center;cursor:pointer;margin-top:.6rem">
-          <input id="kFeed" type="checkbox" style="width:18px;height:18px;flex:none">
-          <span>The feed</span>
-        </label>
-        <span class="field__hint" id="kFeedHint" hidden>
-          Feed has no fixed price here — each delivery records what the buyer charged for it.
-        </span>
-      </div>
-
-      <div class="field" id="kDeductRow" hidden>
-        <label>What they supply is</label>
-        <div class="segment" data-segment="deduct">
-          <button type="button" data-value="true" aria-pressed="true" data-press>Deducted from my payout</button>
-          <button type="button" data-value="false" aria-pressed="false" data-press>Covered by the buyer</button>
-        </div>
-      </div>
-
-      <div class="field">
-        <label for="kNotes">Notes</label>
-        <input id="kNotes" type="text" placeholder="Optional — pickup terms, weight range, anything agreed">
-      </div>
-
-      <p class="caption" id="kSummary" style="margin:.25rem 0 1rem"></p>
+      <div id="contractFields"></div>
 
       <button class="btn btn--primary" type="button" id="kSaveBtn" data-press
               style="width:100%;min-height:46px">Save contract</button>

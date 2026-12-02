@@ -62,6 +62,16 @@
       <div id="appErrorText"></div>
     </div>
 
+    <!-- ===== Which pen (two pens or more) ===== -->
+    <section class="panel" id="penPanel" hidden style="margin-top:1.25rem">
+      <h2 class="panel__title">Which pen</h2>
+      <p class="caption" style="margin-top:.25rem">
+        The new flock goes into this pen. A flock already in it is only
+        replaced after you say what becomes of it.
+      </p>
+      <div class="choice choice--tight" id="penChoices"></div>
+    </section>
+
     <!-- ===== A cycle is already running ===== -->
     <section id="existingStep" hidden>
       <div class="cycle-head">
@@ -97,12 +107,6 @@
       </div>
 
       <div class="panel">
-        <div class="field" id="penField" hidden>
-          <label for="penSelect">Pen</label>
-          <select id="penSelect"></select>
-          <span class="field__hint" id="penHint"></span>
-        </div>
-
         <div class="field">
           <label for="labelInput">Name</label>
           <input id="labelInput" type="text" required>
@@ -127,6 +131,17 @@
           <label for="ageInput">Target sale age (days)</label>
           <input id="ageInput" type="number" inputmode="numeric" min="21" max="120" step="1" value="42">
         </div>
+      </div>
+
+      <!-- Own flock, or under contract (030) -->
+      <div class="panel" id="contractPanel" hidden>
+        <h2 class="panel__title">Who is this flock for?</h2>
+        <div class="segment" data-segment="owner" style="margin-top:.75rem">
+          <button type="button" data-value="own" aria-pressed="true" data-press>My own flock</button>
+          <button type="button" data-value="contract" aria-pressed="false" data-press>Under contract</button>
+        </div>
+        <p class="caption" id="contractHint" style="margin-top:.75rem"></p>
+        <div id="contractFields" hidden style="margin-top:1rem"></div>
       </div>
 
       <!-- Feed: one brand, or costed as bought (032) -->

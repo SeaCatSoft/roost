@@ -18,6 +18,7 @@
 import {
   db, isConfigured, $, today, daysBetween, banner, myRole, loadPens, selectPen, contractPriceText
 } from './db.js';
+import { createContractForm } from './contractform.js';
 
 const screens = { setup: $('setupScreen'), auth: $('authScreen'), app: $('appScreen') };
 const show = (n) => Object.entries(screens).forEach(([k, el]) => { el.hidden = k !== n; });
@@ -26,10 +27,9 @@ const showOk = (m) => banner($('appOk'), $('appOkText'), m);
 
 if (!isConfigured) { show('setup'); throw new Error('Supabase is not configured'); }
 
-const state = { farm: null, isOwner: false, pens: [], customers: [], editing: null, basis: 'per_lb', deduct: true };
+const state = { farm: null, isOwner: false, pens: [], customers: [], editing: null };
 
 const num = (n) => Number(n ?? 0).toLocaleString('en-US');
-const UNIT = { per_lb: 'per lb', per_kg: 'per kg', per_bird: 'per bird' };
 
 /* ---------- Load ---------------------------------------------------------- */
 async function boot() {
@@ -58,12 +58,7 @@ async function boot() {
 
   state.pens = pens;
   state.customers = customers.data || [];
-  $('buyerList').innerHTML = '';
-  state.customers.forEach((c) => {
-    const o = document.createElement('option');
-    o.value = c.name;
-    $('buyerList').appendChild(o);
-  });
+  form = createContractForm($('contractFields'), { customers: state.customers });
 
   renderPens();
   $('addPanel').hidden = !state.isOwner;
@@ -249,40 +244,9 @@ async function renamePen(p) {
 }
 
 /* ---------- Contract form -------------------------------------------------- */
-function setSegment(name, value) {
-  document.querySelectorAll(`[data-segment="${name}"] button`).forEach((b) =>
-    b.setAttribute('aria-pressed', String(b.getAttribute('data-value') === String(value))));
-}
-function wireSegment(name, onPick) {
-  document.querySelectorAll(`[data-segment="${name}"] button`).forEach((btn) => {
-    btn.addEventListener('click', () => { setSegment(name, btn.getAttribute('data-value')); onPick(btn.getAttribute('data-value')); });
-  });
-}
-wireSegment('basis', (v) => { state.basis = v; syncContractForm(); });
-wireSegment('deduct', (v) => { state.deduct = v === 'true'; syncContractForm(); });
-['kChicks', 'kFeed'].forEach((id) => $(id).addEventListener('change', syncContractForm));
-['kBuyer', 'kPrice', 'kChickCharge'].forEach((id) => $(id).addEventListener('input', syncContractForm));
-
-/* Shows only the questions that apply, and says the deal back in one
-   sentence so a wrong tick is caught before it is saved. */
-function syncContractForm() {
-  const chicks = $('kChicks').checked, feed = $('kFeed').checked;
-  $('kPriceUnit').textContent = UNIT[state.basis];
-  $('kChickRow').hidden = !chicks;
-  $('kFeedHint').hidden = !feed;
-  $('kDeductRow').hidden = !(chicks || feed);
-
-  const buyer = $('kBuyer').value.trim() || 'The buyer';
-  const price = Number($('kPrice').value);
-  let s = `${buyer} pays $${(price || 0).toFixed(2)} ${UNIT[state.basis]}${state.basis === 'per_bird' ? '' : ' live weight'}`;
-  if (chicks || feed) {
-    const what = [chicks && 'chicks', feed && 'feed'].filter(Boolean).join(' and ');
-    s += `, supplies the ${what}, and ${state.deduct ? 'takes their cost off your payout' : 'covers their cost'}.`;
-  } else {
-    s += '. You supply the chicks and the feed.';
-  }
-  $('kSummary').textContent = s;
-}
+/* The fields are the shared form (contractform.js), also used by Start a
+   cycle. Built once per load, with this farm's customers as buyers. */
+let form = null;
 
 function openContract(p) {
   state.editing = p;
@@ -297,18 +261,7 @@ function openContract(p) {
         ? `${p.cycle_label} is in this pen now and will come under this contract.`
         : 'The next flock started in this pen comes under this contract.');
 
-  $('kBuyer').value = p.buyer_name || '';
-  $('kPrice').value = p.price != null ? Number(p.price) : '';
-  $('kChicks').checked = !!p.buyer_supplies_chicks;
-  $('kChickCharge').value = p.chick_charge != null ? Number(p.chick_charge) : '';
-  $('kFeed').checked = !!p.buyer_supplies_feed;
-  $('kNotes').value = p.contract_notes || '';
-  state.basis = p.price_basis || 'per_lb';
-  state.deduct = p.contract_id ? !!p.inputs_deducted : true;
-  setSegment('basis', state.basis);
-  setSegment('deduct', state.deduct);
-  syncContractForm();
-
+  form.set(p);
   $('contractPanel').hidden = false;
   $('contractPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -320,34 +273,13 @@ $('kSaveBtn').addEventListener('click', async () => {
   const p = state.editing;
   if (!p) return;
 
-  const buyer = $('kBuyer').value.trim();
-  const price = Number($('kPrice').value);
-  const chicks = $('kChicks').checked, feed = $('kFeed').checked;
-  const chickCharge = $('kChickCharge').value === '' ? null : Number($('kChickCharge').value);
-
-  if (!buyer) { showError('Say who the buyer is.'); return; }
-  if ($('kPrice').value === '' || !(price >= 0)) { showError('Enter the price they pay.'); return; }
-  if (chicks && state.deduct && chickCharge === null) {
-    showError('Enter what the buyer charges per chick — it is what comes off your payout.');
-    return;
-  }
-
-  const customer = state.customers.find((c) => c.name.toLowerCase() === buyer.toLowerCase());
+  const r = form.read();
+  if (r.error) { showError(r.error); return; }
+  const buyer = r.args.p_buyer_name;
 
   const btn = $('kSaveBtn');
   btn.disabled = true; btn.textContent = 'Saving…';
-  const { error } = await db.rpc('save_pen_contract', {
-    p_house_id: p.house_id,
-    p_buyer_name: customer ? customer.name : buyer,
-    p_price_basis: state.basis,
-    p_price: price,
-    p_buyer_supplies_chicks: chicks,
-    p_chick_charge: chickCharge,
-    p_buyer_supplies_feed: feed,
-    p_inputs_deducted: state.deduct,
-    p_customer_id: customer ? customer.id : null,
-    p_notes: $('kNotes').value.trim() || null
-  });
+  const { error } = await db.rpc('save_pen_contract', { p_house_id: p.house_id, ...r.args });
   btn.disabled = false; btn.textContent = 'Save contract';
 
   if (error) { showError(error.message); return; }

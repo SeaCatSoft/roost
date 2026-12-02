@@ -37,7 +37,9 @@ const state = {
   water: 'OK',
   litter: 'Dry',
   health: 'Normal',
-  bagOpened: false
+  bagOpened: false,
+  // Bedding laid (035). beddingOn: the farm logs bedding on the daily check.
+  beddingOn: false, bedLaid: false, bedKind: 'top_up', bedStock: null
 };
 
 /* ---------- Auth --------------------------------------------------------- */
@@ -129,7 +131,8 @@ document.querySelectorAll('[data-step]').forEach((btn) => {
     // Most counts can fall to zero; a bag count cannot, because the switch
     // being on already means at least one was opened.
     const min = parseInt(btn.getAttribute('data-min'), 10) || 0;
-    input.value = Math.max(min, (parseInt(input.value, 10) || 0) + delta);
+    // Number, not parseInt: bedding goes down in half bags too.
+    input.value = Math.max(min, (Number(input.value) || 0) + delta);
   });
 });
 
@@ -150,6 +153,37 @@ $('bagSwitch').addEventListener('click', () => {
     $('bagPhaseHint').textContent = `Guessed from day ${state.dayNumber}. Change it if this bag was something else.`;
   }
 });
+
+/* ---------- Bedding switch (035) ------------------------------------------ */
+$('bedSwitch').addEventListener('click', () => {
+  state.bedLaid = !state.bedLaid;
+  $('bedSwitch').setAttribute('aria-checked', String(state.bedLaid));
+  $('bedFields').hidden = !state.bedLaid;
+  if (state.bedLaid) {
+    $('bedBags').value = '1';
+    setSegment('bedKind', 'top_up');
+  }
+});
+
+/* Shown only once 035 is in and the farm has it on. The store's figure goes
+   in the hint, so someone laying the last bag knows to say so. */
+async function loadBedding() {
+  const farm = await db.from('farms').select('*').order('id').limit(1);
+  const f = farm.data && farm.data[0];
+  const stock = f
+    ? await db.from('v_bedding_stock').select('on_hand, cost_per_bag').eq('farm_id', f.id)
+    : { error: true };
+  state.beddingOn = !stock.error && !!f && f.track_bedding !== false;
+  $('beddingBlock').hidden = !state.beddingOn;
+  if (!state.beddingOn) return;
+  const row = (stock.data || [])[0];
+  state.bedStock = row ? Number(row.on_hand) : null;
+  if (state.bedStock !== null) {
+    const n = state.bedStock;
+    $('bedHint').textContent = `${n % 1 ? n.toFixed(1) : n} bag${n === 1 ? '' : 's'} in the bedding store. ` +
+      'Each bag laid comes out of it and is costed to this flock.';
+  }
+}
 
 /* ---------- Load ---------------------------------------------------------- */
 async function boot() {
@@ -188,7 +222,7 @@ async function boot() {
     state.session = 'DAY';
   }
 
-  await Promise.all([loadProgress(), loadExistingCheck()]);
+  await Promise.all([loadProgress(), loadExistingCheck(), loadBedding()]);
 
   if (!canEdit(await myRole())) {
     lockForViewer($('checkForm'), 'You have view-only access. Today\'s figures are shown, but cannot be changed.');
@@ -305,6 +339,25 @@ $('checkForm').addEventListener('submit', async (e) => {
     $('bagSwitch').setAttribute('aria-checked', 'false');
     $('bagCountField').hidden = true;
     $('bags').value = '1';
+  }
+
+  if (state.beddingOn && state.bedLaid) {
+    const bags = Number($('bedBags').value);
+    if (!(bags > 0) || (bags * 2) % 1) {
+      showAppError('Check saved, but the bedding was not: enter the bags laid in whole or half bags.');
+    } else {
+      const { error: bedErr } = await db.from('bedding_uses').insert({
+        cycle_id: state.cycle.id, used_on: today(), bags, kind: state.bedKind || 'top_up'
+      });
+      if (bedErr) {
+        showAppError(`Check saved, but the bedding was not recorded: ${bedErr.message}`);
+      } else {
+        state.bedLaid = false;
+        $('bedSwitch').setAttribute('aria-checked', 'false');
+        $('bedFields').hidden = true;
+        await loadBedding();
+      }
+    }
   }
 
   btn.disabled = false;

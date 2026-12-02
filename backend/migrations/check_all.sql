@@ -1,7 +1,7 @@
 -- =============================================================================
 -- Roost — migration audit
 --
--- Not a migration. Checks which of 001-034 have actually been applied, by
+-- Not a migration. Checks which of 001-035 have actually been applied, by
 -- looking for one distinctive object each creates. Run this any time you are
 -- unsure what state the database is in.
 --
@@ -93,6 +93,10 @@ select * from (values
   ('033_contract_pnl',         exists (select 1 from information_schema.columns
                                         where table_name='v_cycle_pnl' and column_name='payout')),
   ('034_contract_pickups',     to_regclass('public.contract_pickups') is not null
-                           and to_regclass('public.v_contract_settlement') is not null)
+                           and to_regclass('public.v_contract_settlement') is not null),
+  ('035_bedding_store',        to_regclass('public.v_bedding_stock') is not null
+                           and to_regclass('public.v_bedding_use_costs') is not null
+                           and exists (select 1 from information_schema.columns
+                                        where table_name='cycle_assumptions' and column_name='bedding_bags'))
 ) as t(migration, applied)
 order by migration;

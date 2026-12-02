@@ -78,13 +78,15 @@ async function boot() {
     : 'No cycle yet';
 
   const cycleId = state.cycle?.id ?? -1;
-  const [compare, lines, feed] = await Promise.all([
+  const [compare, lines, feed, uses] = await Promise.all([
     db.from('v_cycle_cost_compare').select('*').eq('cycle_id', cycleId).order('sort_order'),
     db.from('cost_lines')
       .select('id, category, amount, incurred_on, quantity, unit, bedding_kind, notes, created_at')
       .eq('cycle_id', cycleId)
       .order('incurred_on', { ascending: false }).order('id', { ascending: false }),
-    db.from('feed_purchases').select('purchased_on, bags, cost_per_bag').eq('cycle_id', cycleId)
+    db.from('feed_purchases').select('purchased_on, bags, cost_per_bag').eq('cycle_id', cycleId),
+    // 035: bedding laid from the store, with what each lot cost.
+    db.from('v_bedding_use_costs').select('*').eq('cycle_id', cycleId).order('used_on', { ascending: false })
   ]);
 
   if (compare.error && compare.error.message.includes('does not exist')) {
@@ -95,6 +97,9 @@ async function boot() {
 
   state.lines = lines.data || [];
   state.feed = feed.data || [];
+  state.store = !uses.error;              // 035 is in: bedding comes from the store
+  state.uses = uses.error ? [] : (uses.data || []);
+  applyBeddingStore();
   state.compare = compare.data || [];
   renderBedding();
   renderCompare(state.compare);
@@ -191,8 +196,30 @@ async function renderMoves(pens) {
 }
 
 /* ---------- Bedding ------------------------------------------------------- */
+/* Once there is a bedding store (035), bedding is laid on the daily check
+   and bought in the store, so it is no longer typed in here: the Bedding
+   choice leaves the expense form, which opens on Medication instead. */
+function applyBeddingStore() {
+  $('bedStoreLink').hidden = !state.store;
+  $('bedMoved').hidden = !state.store;
+  const btn = document.querySelector('[data-segment="category"] [data-value="bedding"]');
+  if (btn) btn.hidden = !!state.store;
+  if (state.store && state.category === 'bedding') {
+    const med = document.querySelector('[data-segment="category"] [data-value="medication"]');
+    if (med) med.click();
+  }
+}
+
 function renderBedding() {
-  const bedding = state.lines.filter((l) => l.category === 'bedding');
+  // Bedding typed in as an expense before the store, and bedding laid from
+  // the store since, side by side in one shape.
+  const bedding = [
+    ...state.lines.filter((l) => l.category === 'bedding'),
+    ...(state.uses || []).map((u) => ({
+      incurred_on: u.used_on, bedding_kind: u.kind, quantity: u.bags, unit: 'bags',
+      amount: u.cost, created_at: u.created_at
+    }))
+  ].sort((a, b) => b.incurred_on.localeCompare(a.incurred_on) || String(b.created_at).localeCompare(String(a.created_at)));
   const lastNew = bedding.find((l) => l.bedding_kind === 'new');
   const topups = bedding.filter((l) =>
     l.bedding_kind === 'top_up' && (!lastNew || l.incurred_on >= lastNew.incurred_on));
@@ -203,7 +230,9 @@ function renderBedding() {
 
   const note = $('bedNote');
   if (!bedding.length) {
-    note.textContent = 'No bedding logged for this cycle yet. Log the fresh bed below, and each top-up as it goes down.';
+    note.textContent = state.store
+      ? 'No bedding laid for this cycle yet. Switch on "Bedding laid" on the daily check when the fresh bed goes down, and for each top-up.'
+      : 'No bedding logged for this cycle yet. Log the fresh bed below, and each top-up as it goes down.';
   } else if (lastNew) {
     const days = daysBetween(lastNew.incurred_on, today());
     note.textContent = `Fresh bed went down ${days === 0 ? 'today' : `${days} day${days === 1 ? '' : 's'} ago`}` +
@@ -381,6 +410,7 @@ function renderWeeks() {
   };
   state.lines.forEach((l) => add(weekOf(l.incurred_on), l.category, Number(l.amount)));
   state.feed.forEach((f) => add(weekOf(f.purchased_on), 'feed', Number(f.bags) * Number(f.cost_per_bag)));
+  (state.uses || []).forEach((u) => add(weekOf(u.used_on), 'bedding', Number(u.cost)));
 
   if (!spend.size) {
     $('weekNote').textContent = 'Nothing spent on this cycle has been logged yet.';
@@ -456,7 +486,8 @@ function renderWeeks() {
     hit.addEventListener('mouseleave', t.hide);
   });
 
-  $('weekNote').textContent = 'Tap or hover a week for its breakdown. Feed is counted in the week it was delivered, not when it was eaten.';
+  $('weekNote').textContent = 'Tap or hover a week for its breakdown. Feed is counted in the week it was delivered, not when it was eaten' +
+    (state.store ? '; bedding in the week it was laid.' : '.');
 }
 
 /* ---------- Form ---------------------------------------------------------- */

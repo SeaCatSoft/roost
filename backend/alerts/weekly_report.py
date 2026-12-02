@@ -90,7 +90,20 @@ def gather(db, farm, start, end):
                        select="bags,cost_per_bag", farm_id=f"eq.{fid}")
     week_lines = db.get("cost_lines", between("incurred_on", start, end),
                         select="category,amount,bedding_kind,quantity,unit,incurred_on", farm_id=f"eq.{fid}")
+    # 035: bedding bought into the store this week is money spent this week,
+    # and bedding laid this week goes in the note. Before 035 the tables are
+    # not there, and the report carries on without them.
+    try:
+        week_bed_buys = db.get("bedding_purchases", between("purchased_on", start, end),
+                               select="bags,cost_per_bag", farm_id=f"eq.{fid}")
+        week_bed_laid = db.get("bedding_uses", between("used_on", start, end),
+                               select="kind,bags,used_on", farm_id=f"eq.{fid}", order="used_on")
+    except SystemExit:
+        week_bed_buys, week_bed_laid = [], []
+
     week_by_cat = {}
+    for p in week_bed_buys:
+        week_by_cat["bedding"] = week_by_cat.get("bedding", 0) + float(p["bags"]) * float(p["cost_per_bag"])
     for p in week_feed:
         week_by_cat["feed"] = week_by_cat.get("feed", 0) + float(p["bags"]) * float(p["cost_per_bag"])
     for l in week_lines:
@@ -104,7 +117,9 @@ def gather(db, farm, start, end):
                           cycle_id=f"eq.{cycle['id']}")
         pnl = pnl_rows[0] if pnl_rows else None
     r["costs"] = {"week": week_by_cat, "compare": compare, "pnl": pnl,
-                  "bedding": [l for l in week_lines if l["category"] == "bedding"]}
+                  "bedding": [l for l in week_lines if l["category"] == "bedding"]
+                             + [{"bedding_kind": u["kind"], "quantity": u["bags"], "unit": "bags",
+                                 "incurred_on": u["used_on"]} for u in week_bed_laid]}
 
     # ---- Flock
     r["flock"] = None

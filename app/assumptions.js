@@ -110,6 +110,17 @@ const UNIT_LIVE = { per_lb: '/lb live', per_kg: '/kg live', per_bird: '/bird' };
 const UNIT_WORDS = { per_lb: 'per lb live', per_kg: 'per kg live', per_bird: 'per bird' };
 const brand = () => (state.brands || []).find((b) => b.id === state.brandId) || null;
 
+/* Bedding (035): planned as bags a cycle x price a bag, in place of the flat
+   figure. Before 035, or for a field set that lacks the columns, the flat
+   figure stays. Mirrors v_cycle_costs. */
+const BEDDING_FIELDS = [
+  { key: 'bedding_bags',     label: 'Bedding, bags a cycle', unit: 'bags', step: 0.5,  min: 0 },
+  { key: 'bedding_bag_cost', label: 'Bedding, price a bag',  unit: '$',    step: 0.01, min: 0 }
+];
+const beddingCost = (a) => (a.bedding_bags != null && a.bedding_bag_cost != null
+  ? Math.round(Number(a.bedding_bags) * Number(a.bedding_bag_cost) * 100) / 100
+  : Number(a.bedding_cost));
+
 const n2 = (v, d = 2) =>
   Number(v ?? 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 
@@ -158,12 +169,34 @@ async function boot() {
   }
 
   state.assumptions = { ...aRes.data };
+
+  // 035: a cycle planned before bedding was counted in bags gets its flat
+  // figure turned into bags at the farm's price, to be saved by the owner.
+  state.beddingBags = 'bedding_bags' in aRes.data;
+  state.beddingConverted = null;
+  if (state.beddingBags && aRes.data.bedding_bags == null) {
+    const { data: farm } = await db.from('farms').select('bedding_bag_price').eq('id', state.cycle.farm_id ?? -1).maybeSingle();
+    const { data: farms } = farm ? { data: [farm] } : await db.from('farms').select('bedding_bag_price').order('id').limit(1);
+    const price = Number(farms?.[0]?.bedding_bag_price ?? 43.32);
+    const was = Number(aRes.data.bedding_cost);
+    state.assumptions.bedding_bag_cost = price;
+    state.assumptions.bedding_bags = price > 0 ? Math.round((was / price) * 2) / 2 : 0;
+    state.beddingConverted = { was, bags: state.assumptions.bedding_bags, price };
+  }
   state.curve = (cRes.data || []).map((r) => ({ ...r }));
   state.lines = lRes.data || [];
   state.mix = (mRes.data || []).map((r) => ({ ...r }));
 
   renderForm();
   recalc();
+  // Only an owner can save the plan (016), so only an owner is asked to.
+  if (state.beddingConverted && role === 'owner') {
+    const c = state.beddingConverted;
+    markDirty();
+    $('savedNote').textContent =
+      `Bedding is now planned in bags: ${c.bags} bags at $${n2(c.price, 2)} ` +
+      `(was a flat $${n2(c.was, 2)}). Save to keep it, or change the bags first.`;
+  }
 
   if (!canEdit(role)) {
     lockForViewer(document.querySelector('.app-shell'),
@@ -245,7 +278,10 @@ function renderGroup(group) {
   const grid = document.createElement('div');
   grid.className = 'setting-grid';
 
-  group.fields.forEach((f) => {
+  const fields = state.beddingBags && group.title === 'Costs per cycle'
+    ? group.fields.flatMap((f) => (f.key === 'bedding_cost' ? BEDDING_FIELDS : [f]))
+    : group.fields;
+  fields.forEach((f) => {
     const source = f.src === 'cycle' ? state.cycle : state.assumptions;
     const raw = Number(source[f.key]);
     const shown = f.scale ? raw * f.scale : raw;
@@ -520,7 +556,7 @@ function model() {
     cutupLb * Number(a.cutup_packaging_lb) +
     birdsSold * Number(a.chilling_fee) +
     birdsSold * Number(a.transport_fee) +
-    Number(a.bedding_cost) + Number(a.utilities_cost) + Number(a.labour_cost) +
+    beddingCost(a) + Number(a.utilities_cost) + Number(a.labour_cost) +
     Number(a.medication_cost) + Number(a.misc_cost);
 
   const liveKg = birdsSold * Number(a.live_weight_lb) * LB_PER_KG;
@@ -554,7 +590,7 @@ function contractModel({ birdsSold, totalNetLb, totalFeedKg, bags, feedCost, liv
     + (k.buyer_supplies_feed && k.inputs_deducted ? feed : 0);
 
   const cost = chicks + feed +
-    Number(a.bedding_cost) + Number(a.utilities_cost) + Number(a.labour_cost) +
+    beddingCost(a) + Number(a.utilities_cost) + Number(a.labour_cost) +
     Number(a.medication_cost) + Number(a.misc_cost);
 
   const unitQty = k.price_basis === 'per_lb' ? liveLb : k.price_basis === 'per_kg' ? liveLb * LB_PER_KG : birdsSold;
@@ -658,6 +694,11 @@ $('saveBtn').addEventListener('click', async () => {
   btn.textContent = 'Saving…';
 
   const a = state.assumptions;
+  // The flat figure is kept equal to bags x price, so anything still reading
+  // it agrees with the bag plan.
+  if (state.beddingBags && a.bedding_bags != null && a.bedding_bag_cost != null) {
+    a.bedding_cost = beddingCost(a);
+  }
   const { cycle_id, ...assumptionFields } = a;
 
   const results = await Promise.all([

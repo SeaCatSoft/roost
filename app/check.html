@@ -175,6 +175,35 @@
         <span class="field__hint" id="bagPhaseHint" style="margin-top:.35rem"></span>
       </div>
 
+      <!-- Bedding laid (035): shown when the farm logs bedding here -->
+      <div id="beddingBlock" hidden>
+        <div class="divider"></div>
+        <div class="switch-row">
+          <span class="switch-row__label" id="bedLabel">Bedding laid</span>
+          <button type="button" class="switch" id="bedSwitch" role="switch" aria-checked="false" aria-labelledby="bedLabel"></button>
+        </div>
+        <p class="field__hint" id="bedHint" style="margin-top:.35rem">Takes the bags out of the bedding store and costs them to this flock.</p>
+
+        <div class="field" id="bedFields" hidden style="margin-top:.9rem">
+          <label for="bedBags">How many bags</label>
+          <div class="stepper">
+            <button class="stepper__btn" type="button" data-step="bedBags" data-delta="-1" data-min="1" data-press aria-label="One fewer bag">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+            </button>
+            <input id="bedBags" type="number" inputmode="decimal" min="0.5" step="0.5" value="1">
+            <button class="stepper__btn" type="button" data-step="bedBags" data-delta="1" data-press aria-label="One more bag">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+
+          <label style="margin-top:.9rem">What it was</label>
+          <div class="segment" data-segment="bedKind">
+            <button type="button" data-value="top_up" aria-pressed="true" data-press>Top-up</button>
+            <button type="button" data-value="new" aria-pressed="false" data-press>Fresh bed</button>
+          </div>
+        </div>
+      </div>
+
       <div class="divider"></div>
 
       <div class="field">

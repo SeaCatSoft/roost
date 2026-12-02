@@ -161,6 +161,13 @@ function renderPens() {
         selectPen(p.house_id);
         window.location.href = 'index.html?flock=1';
       }));
+      // A contract flock is collected live and settled (034).
+      if (p.contract_id) {
+        actions.appendChild(button('Pickup and settlement', () => {
+          selectPen(p.house_id);
+          window.location.href = `settle.html?cycle=${p.cycle_id}`;
+        }));
+      }
     } else if (state.isOwner) {
       actions.appendChild(button('Start a cycle', () => {
         window.location.href = `start.html?pen=${p.house_id}`;

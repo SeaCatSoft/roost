@@ -571,7 +571,13 @@ function renderMoney(pnl) {
     $('moneyNote').textContent =
       `Expected payout ${money(Number(pnl.payout))}` + (ded > 0.005 ? ` after ${money(ded)} deducted for what the buyer supplied` : '') + '. ' +
       (gap >= 0 ? `Clearing break-even by $${num(gap, 2)}${unit}. ` : `Short of break-even by $${num(Math.abs(gap), 2)}${unit}. `) +
-      'Modelled from the contract terms and this cycle\'s assumptions.';
+      'Modelled from the contract terms and this cycle\'s assumptions. ';
+    // Where the plan meets the pickups (034).
+    const a = document.createElement('a');
+    a.href = `settle.html?cycle=${pnl.cycle_id}`;
+    a.textContent = 'Pickup and settlement';
+    a.style.textDecoration = 'underline';
+    $('moneyNote').appendChild(a);
     return;
   }
   kB.textContent = 'Breakeven';

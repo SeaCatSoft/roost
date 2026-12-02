@@ -921,3 +921,14 @@ button.pen-row:hover { background: color-mix(in srgb, var(--ink) 5%, transparent
 .store-row--head { cursor: default; padding-block: .15rem; font-size: .72rem; color: var(--ink-3); }
 .store-row--head > span:first-child { font-weight: 400; font-size: .72rem; }
 .store-row__sub { display: block; font-weight: 400; font-size: .75rem; color: var(--ink-3); }
+
+/* ---------- Contract settlement: plan beside actual ---------- */
+.settle-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 5.6rem 5.6rem; gap: .5rem;
+  align-items: baseline; padding: .45rem 0;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
+  font-size: .875rem; color: var(--ink-2);
+}
+.settle-row > span:not(:first-child) { text-align: right; }
+.settle-row--head { border-top: 0; padding-block: 0 .25rem; font-size: .72rem; color: var(--ink-3); }
+.settle-row--strong { color: var(--ink); font-weight: 600; }

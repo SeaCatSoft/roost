@@ -188,21 +188,29 @@ body { background: var(--page); }
   background: var(--page-2);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-1);
-  overflow: hidden;
+  /* clip, not hidden: hidden would make this the scroll box, and the
+     headings below could no longer stick to the top of the screen. */
+  overflow: clip;
 }
 
-/* Five columns, shared by the header and every row so they stay aligned. */
+/* Shared by the header and every row so they stay aligned. Four columns;
+   five once there is a bedding store. Feed type lives on the day, opened in
+   full, so the grid fits a phone. */
 .day-list__head, .day-row {
   display: grid;
-  grid-template-columns: 1fr 68px 68px 68px 92px;
+  grid-template-columns: minmax(0, 1fr) repeat(3, 58px);
   gap: .5rem;
   align-items: center;
   padding: .5rem .9rem;
 }
+.day-list--bed .day-list__head, .day-list--bed .day-row { grid-template-columns: minmax(0, 1fr) repeat(4, 54px); }
 .day-list__head {
   font-size: .7rem; font-weight: 600; letter-spacing: .02em;
   color: var(--ink-3); text-transform: uppercase;
-  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  background: color-mix(in srgb, var(--ink) 4%, var(--page-2));
+  /* Pinned under the app bar, so the column names never scroll away. */
+  position: sticky; top: var(--bar-h, 60px); z-index: 5;
+  box-shadow: 0 1px 0 var(--hairline-2);
 }
 .day-list__head span:not(:first-child) { text-align: center; }
 
@@ -213,7 +221,15 @@ body { background: var(--page); }
 .day-row.is-saved { background: color-mix(in srgb, var(--accent) 5%, transparent); }
 .day-row.is-dirty { background: var(--warn-bg); }
 
-.day-row__day { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.day-row__day {
+  display: flex; flex-direction: column; line-height: 1.25; min-width: 0;
+  padding: .2rem .35rem; margin: -.2rem -.35rem; border: 0; border-radius: 8px;
+  background: none; font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.day-row__day:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.day-row__open { margin-left: .3rem; color: var(--ink-3); }
+.day-row__num--split { cursor: pointer; color: var(--ink-2); }
+.sheet__panel--tall { max-height: 90vh; overflow-y: auto; overscroll-behavior: contain; }
 .day-row__n { font-size: .9375rem; font-weight: 500; }
 .day-row__date { font-size: .75rem; color: var(--ink-3); }
 

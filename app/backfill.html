@@ -55,9 +55,10 @@
       <p class="caption" id="cycleLabel">Loading…</p>
       <h1 class="title" style="margin-block:.35rem .5rem">Fill in the days you have on paper</h1>
       <p class="caption" style="max-width:34rem">
-        Only deaths, culls and feed bags — the three that change the numbers.
-        Leave a day blank if you genuinely have no record of it; a guessed
-        figure is worse than a gap.
+        Deaths, culls, feed bags and bedding for every day at once. Tap a day
+        to open it in full: feed type, fresh bed or top-up, water, litter,
+        health and notes. Leave a day blank if you genuinely have no record of
+        it; a guessed figure is worse than a gap.
       </p>
 
       <div class="stat-row" style="margin-top:1.25rem">
@@ -96,8 +97,8 @@
         <span>Day</span>
         <span>Deaths</span>
         <span>Culls</span>
-        <span>Bags</span>
-        <span>Feed</span>
+        <span>Feed bags</span>
+        <span id="bedHead" hidden>Bedding</span>
       </div>
       <div id="dayRows"></div>
     </div>
@@ -109,6 +110,87 @@
     </div>
 
   </main>
+</div>
+
+
+<!-- ===== One day, in full: a backfill of a past day ===== -->
+<div class="sheet" id="daySheet" hidden>
+  <div class="sheet__scrim" data-close-sheet></div>
+  <div class="sheet__panel sheet__panel--tall" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <h2 class="title" id="sheetTitle" style="margin:0 0 .15rem">Backfill · Day 1</h2>
+    <p class="caption" id="sheetWhen" style="font-weight:600;color:var(--ink-2)"></p>
+    <p class="caption" id="sheetNote" style="margin:.35rem 0 1rem"></p>
+
+    <div id="sheetError" class="banner banner--error" hidden style="margin-bottom:1rem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 8.5v5M12 17h.01"/><circle cx="12" cy="12" r="9.5"/></svg>
+      <div id="sheetErrorText"></div>
+    </div>
+
+    <div class="field" id="sSessionField" hidden>
+      <label>Check</label>
+      <div class="segment segment--sm" id="sSession"></div>
+    </div>
+
+    <div class="setting-grid">
+      <label class="setting">
+        <span class="setting__label">Deaths</span>
+        <span class="setting__input"><input id="sDeaths" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></span>
+      </label>
+      <label class="setting">
+        <span class="setting__label">Culls</span>
+        <span class="setting__input"><input id="sCulls" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></span>
+      </label>
+      <label class="setting">
+        <span class="setting__label">Feed bags opened</span>
+        <span class="setting__input"><input id="sBags" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></span>
+      </label>
+      <label class="setting">
+        <span class="setting__label">Feed type</span>
+        <span class="setting__input">
+          <select id="sPhase"><option>Starter</option><option>Grower</option><option>Finisher</option></select>
+        </span>
+      </label>
+    </div>
+
+    <div id="sBedBlock" hidden style="margin-top:1.1rem">
+      <label class="setting__label" style="display:block;font-weight:600;margin-bottom:.4rem">Bedding laid</label>
+      <p class="caption" id="sBedNone" style="margin-bottom:.5rem">None recorded for this day.</p>
+      <div id="sBedList"></div>
+      <div class="setting-grid" style="margin-top:.5rem">
+        <label class="setting">
+          <span class="setting__label">Add bags</span>
+          <span class="setting__input"><input id="sBedNew" type="number" inputmode="decimal" min="0" step="0.5" placeholder="0"></span>
+        </label>
+      </div>
+      <div class="segment segment--sm" id="sBedKind" style="flex-wrap:wrap"><button type="button" data-value="top_up" aria-pressed="false" data-press>Top-up</button><button type="button" data-value="new" aria-pressed="false" data-press>Fresh bed</button></div>
+    </div>
+
+    <div class="field" style="margin-top:1.1rem">
+      <label>Water</label>
+      <div class="segment segment--sm" id="sWater" style="flex-wrap:wrap"><button type="button" data-value="" aria-pressed="false" data-press>Not recorded</button><button type="button" data-value="OK" aria-pressed="false" data-press>OK</button><button type="button" data-value="Low" aria-pressed="false" data-press>Low</button><button type="button" data-value="Empty" aria-pressed="false" data-press>Empty</button></div>
+    </div>
+    <div class="field">
+      <label>Litter</label>
+      <div class="segment segment--sm" id="sLitter" style="flex-wrap:wrap"><button type="button" data-value="" aria-pressed="false" data-press>Not recorded</button><button type="button" data-value="Dry" aria-pressed="false" data-press>Dry</button><button type="button" data-value="Damp" aria-pressed="false" data-press>Damp</button><button type="button" data-value="Wet" aria-pressed="false" data-press>Wet</button></div>
+    </div>
+    <div class="field">
+      <label>Health</label>
+      <div class="segment segment--sm" id="sHealth" style="flex-wrap:wrap"><button type="button" data-value="" aria-pressed="false" data-press>Not recorded</button><button type="button" data-value="Normal" aria-pressed="false" data-press>Normal</button><button type="button" data-value="Off-feed" aria-pressed="false" data-press>Off-feed</button><button type="button" data-value="Coughing" aria-pressed="false" data-press>Coughing</button><button type="button" data-value="Lame" aria-pressed="false" data-press>Lame</button></div>
+    </div>
+    <div class="field">
+      <label for="sTemp">House temperature (°C)</label>
+      <input id="sTemp" type="number" inputmode="decimal" step="0.1" placeholder="Not recorded">
+    </div>
+    <div class="field">
+      <label for="sNotes">Notes</label>
+      <textarea id="sNotes" placeholder="Anything on the paper record."></textarea>
+    </div>
+
+    <div class="sheet__actions">
+      <button class="btn btn--glass" type="button" data-close-sheet data-press>Cancel</button>
+      <button class="btn btn--primary" type="button" id="sSaveBtn" data-press>Save day</button>
+    </div>
+  </div>
 </div>
 
 <script type="module" src="backfill.js"></script>

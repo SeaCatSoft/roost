@@ -25,12 +25,16 @@ const showOk = (m) => banner($('appOk'), $('appOkText'), m);
 if (!isConfigured) { show('setup'); throw new Error('Supabase is not configured'); }
 
 const LABELS = {
-  chicks: 'Chicks', feed: 'Feed', bedding: 'Bedding', medication: 'Medication',
+  chicks: 'Chicks', feed: 'Feed', bedding: 'Bedding', heating: 'Heating', medication: 'Medication',
   utilities: 'Utilities', labour: 'Labour', processing: 'Processing', misc: 'Other'
 };
 
-const ORDER = ['chicks', 'feed', 'bedding', 'medication', 'utilities', 'labour', 'processing', 'misc'];
-const colour = (cat) => `var(--cat-${cat})`;
+const ORDER = ['chicks', 'feed', 'bedding', 'heating', 'medication', 'utilities', 'labour', 'processing', 'misc'];
+/* The palette has eight category colours and a ninth is never made up, so
+   heating (036) wears utilities' colour. Where the rows are named — planned
+   against actual — that is enough; in the stacked weekly chart the two are
+   folded into one "Utilities & heating" segment. */
+const colour = (cat) => `var(--cat-${cat === 'heating' ? 'utilities' : cat})`;
 const NS = 'http://www.w3.org/2000/svg';
 
 const state = {
@@ -100,6 +104,7 @@ async function boot() {
   state.store = !uses.error;              // 035 is in: bedding comes from the store
   state.uses = uses.error ? [] : (uses.data || []);
   applyBeddingStore();
+  applyHeating();
   state.compare = compare.data || [];
   renderBedding();
   renderCompare(state.compare);
@@ -199,6 +204,12 @@ async function renderMoves(pens) {
 /* Once there is a bedding store (035), bedding is laid on the daily check
    and bought in the store, so it is no longer typed in here: the Bedding
    choice leaves the expense form, which opens on Medication instead. */
+/* Heating can be logged once 036 is in (the farm then has a bottle price). */
+function applyHeating() {
+  const btn = document.querySelector('[data-segment="category"] [data-value="heating"]');
+  if (btn) btn.hidden = !(state.farm && 'heating_bottle_price' in state.farm);
+}
+
 function applyBeddingStore() {
   $('bedStoreLink').hidden = !state.store;
   $('bedMoved').hidden = !state.store;
@@ -279,9 +290,9 @@ function tip(wrapId, tipId, svg, vbW) {
     hide() { t.classList.remove('is-on'); }
   };
 }
-const tipRow = (cat, value) =>
+const tipRow = (cat, value, name = LABELS[cat]) =>
   `<div class="chart-tip__row"><i class="chart-legend__chip" style="background:${colour(cat)}"></i>` +
-  `<span>${LABELS[cat]}</span><span>${value}</span></div>`;
+  `<span>${name}</span><span>${value}</span></div>`;
 
 /* ---------- Planned against actual: one bar per category -------------------
    Each row is drawn against its OWN plan (the tick), not one shared scale:
@@ -408,7 +419,10 @@ function renderWeeks() {
     w[cat] = (w[cat] || 0) + amt;
     spend.set(wk, w);
   };
-  state.lines.forEach((l) => add(weekOf(l.incurred_on), l.category, Number(l.amount)));
+  // Heating folds into utilities here: one colour, one segment, named for both.
+  state.lines.forEach((l) => add(weekOf(l.incurred_on), l.category === 'heating' ? 'utilities' : l.category, Number(l.amount)));
+  const heated = state.lines.some((l) => l.category === 'heating');
+  const weekLabel = (c) => (c === 'utilities' && heated ? 'Utilities & heating' : LABELS[c]);
   state.feed.forEach((f) => add(weekOf(f.purchased_on), 'feed', Number(f.bags) * Number(f.cost_per_bag)));
   (state.uses || []).forEach((u) => add(weekOf(u.used_on), 'bedding', Number(u.cost)));
 
@@ -430,7 +444,7 @@ function renderWeeks() {
   cats.forEach((c) => {
     $('weekLegend').insertAdjacentHTML('beforeend',
       `<span class="chart-legend__item"><i class="chart-legend__chip" style="background:${colour(c)}"></i>` +
-      `${LABELS[c]} <span class="chart-legend__val">${money(totals[c], 0)}</span></span>`);
+      `${weekLabel(c)} <span class="chart-legend__val">${money(totals[c], 0)}</span></span>`);
   });
 
   const W = Math.max(260, $('weekWrap').clientWidth || 340), H = 200, L = 40, R = 4, T = 8, B = 22;
@@ -477,7 +491,7 @@ function renderWeeks() {
     const show = () => t.show(
       `<div class="chart-tip__title">${wk === 0 ? 'Before placement' : `Week ${wk}`}</div>` +
       (present.length
-        ? present.slice().reverse().map((c) => tipRow(c, money(w[c], 0))).join('') +
+        ? present.slice().reverse().map((c) => tipRow(c, money(w[c], 0), weekLabel(c))).join('') +
           `<div class="chart-tip__row" style="font-weight:600;margin-top:.15rem"><span>Total</span><span>${money(colTotal(wk), 0)}</span></div>`
         : '<div class="caption">Nothing logged</div>'),
       cx + bw / 2, y(colTotal(wk)));
@@ -504,6 +518,9 @@ function wireSegment(name, onPick) {
 wireSegment('category', (v) => {
   state.category = v;
   $('beddingFields').hidden = v !== 'bedding';
+  $('heatingFields').hidden = v !== 'heating';
+  if (v === 'heating' && !$('hPrice').value) $('hPrice').value = bottlePrice().toFixed(2);
+  fillHeatingCost();
   fillBeddingCost();
 });
 wireSegment('kind', (v) => { state.kind = v; });
@@ -528,6 +545,24 @@ function fillBeddingCost() {
   $('bagHint').textContent = state.category === 'bedding' && $('eUnit').value === 'bags'
     ? `At ${money(bagPrice())} a bag.` : '';
 }
+/* Heating (036): the price a bottle is the last heating logged by the
+   bottle, so a price change follows itself in; before any, the farm's
+   (39.50). The cost fills in as bottles x price until it is typed over. */
+function bottlePrice() {
+  const last = state.lines.find((l) =>
+    l.category === 'heating' && l.unit === 'bottles' && Number(l.quantity) > 0 && Number(l.amount) > 0);
+  if (last) return Number(last.amount) / Number(last.quantity);
+  return Number(state.farm?.heating_bottle_price ?? 39.5);
+}
+function fillHeatingCost() {
+  if (state.category !== 'heating') return;
+  const qty = Number($('hQty').value), price = Number($('hPrice').value);
+  if (!state.amountTouched) $('eAmount').value = qty > 0 && price >= 0 ? (qty * price).toFixed(2) : '';
+  $('heatHint').textContent = qty > 0 && price >= 0
+    ? `${qty} bottle${qty === 1 ? '' : 's'} at $${price.toFixed(2)} a bottle.` : 'LPG bottles used for heating the house.';
+}
+['hQty', 'hPrice'].forEach((id) => $(id).addEventListener('input', fillHeatingCost));
+
 $('eQty').addEventListener('input', fillBeddingCost);
 $('eUnit').addEventListener('change', fillBeddingCost);
 $('eAmount').addEventListener('input', () => { state.amountTouched = $('eAmount').value !== ''; });
@@ -539,9 +574,11 @@ $('saveBtn').addEventListener('click', async () => {
   if ($('eAmount').value === '' || !(amount >= 0)) { showError('Enter what it cost. Use 0 if it was free.'); return; }
 
   const isBedding = state.category === 'bedding';
-  const qtyRaw = $('eQty').value.trim();
+  const isHeating = state.category === 'heating';
+  const qtyRaw = (isHeating ? $('hQty') : $('eQty')).value.trim();
   const qty = qtyRaw === '' ? null : Number(qtyRaw);
   if (isBedding && qty !== null && !(qty > 0)) { showError('Enter how much bedding went down, or leave it empty.'); return; }
+  if (isHeating && qty !== null && !(Number.isInteger(qty) && qty > 0)) { showError('Enter the LPG bottles as a whole number, or leave it empty.'); return; }
 
   const btn = $('saveBtn');
   btn.disabled = true; btn.textContent = 'Logging…';
@@ -552,8 +589,8 @@ $('saveBtn').addEventListener('click', async () => {
     category: state.category,
     amount,
     incurred_on: $('eDate').value || today(),
-    quantity: isBedding ? qty : null,
-    unit: isBedding && qty !== null ? $('eUnit').value : null,
+    quantity: isBedding || isHeating ? qty : null,
+    unit: qty === null ? null : (isBedding ? $('eUnit').value : isHeating ? 'bottles' : null),
     bedding_kind: isBedding ? state.kind : null,
     notes: $('eNotes').value.trim() || null
   });
@@ -561,11 +598,13 @@ $('saveBtn').addEventListener('click', async () => {
   btn.disabled = false; btn.textContent = 'Log it';
   if (error) { showError(error.message); return; }
 
-  $('eAmount').value = ''; $('eQty').value = ''; $('eNotes').value = '';
+  $('eAmount').value = ''; $('eQty').value = ''; $('eNotes').value = ''; $('hQty').value = '';
   state.amountTouched = false;
   showOk(isBedding
     ? `${state.kind === 'new' ? 'Fresh bed' : 'Top-up'} logged — ${money(amount)}.`
-    : `${LABELS[state.category]} logged — ${money(amount)}.`);
+    : isHeating && qty
+      ? `Heating logged — ${qty} LPG bottle${qty === 1 ? '' : 's'}, ${money(amount)}.`
+      : `${LABELS[state.category]} logged — ${money(amount)}.`);
   await boot();
 });
 

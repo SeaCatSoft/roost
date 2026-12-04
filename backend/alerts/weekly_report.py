@@ -31,7 +31,7 @@ from email.message import EmailMessage
 from mailer import DEFAULT_APP_URL, Db, allowed_farms, gmail
 
 LABELS = {
-    "chicks": "Chicks", "feed": "Feed", "bedding": "Bedding", "medication": "Medication",
+    "chicks": "Chicks", "feed": "Feed", "bedding": "Bedding", "heating": "Heating", "medication": "Medication",
     "utilities": "Utilities", "labour": "Labour", "processing": "Processing", "misc": "Other",
 }
 
@@ -343,6 +343,7 @@ def render_text(r, secs, app_url):
 # the figures are always readable without the colour.
 CAT_HEX = {"chicks": "#2a78d6", "feed": "#eb6834", "bedding": "#1baf7a", "medication": "#eda100",
            "utilities": "#e87ba4", "labour": "#008300", "processing": "#6250d6", "misc": "#e34948"}
+CAT_HEX_ROWS = dict(CAT_HEX, heating=CAT_HEX["utilities"])   # named rows may share it
 CAT_OF = {v: k for k, v in LABELS.items()}
 INK, INK2, INK3, TRACK, LINE = "#1d1d1f", "#424245", "#6e6e73", "#ecebe6", "#d2d2d7"
 GOOD, WARNING, CRITICAL = "#0ca30c", "#fab219", "#d03b3b"
@@ -380,6 +381,10 @@ def chart_week(r):
     total = sum(week.values())
     if total <= 0:
         return ""
+    # Eight colours, nine costs: heating rides with utilities in this bar.
+    week = dict(week)
+    if week.get("heating"):
+        week["utilities"] = week.get("utilities", 0) + week.pop("heating")
     segs = [(week[c] / total * 100, CAT_HEX[c]) for c in CAT_HEX if week.get(c)]
     return f'<div style="margin:4px 0 10px">{_bar(segs, 14)}</div>'
 
@@ -413,7 +418,7 @@ def chart_cycle(r):
     for x in r["costs"]["compare"]:
         if x["planned"] is None:
             # No plan to fill toward: just the figure, and a plain bar.
-            col = CAT_HEX[x["category"]]
+            col = CAT_HEX_ROWS[x["category"]]
             out.append(
                 f'<tr><td style="padding:8px 0 3px;font-size:13px;color:{INK2}">{e(LABELS[x["category"]])}</td>'
                 f'<td style="padding:8px 0 3px;font-size:13px;text-align:right;color:{INK3}">'
@@ -424,7 +429,7 @@ def chart_cycle(r):
         frac = min(a / p, 1.25) if p > 0 else (1.25 if a > 0 else 0)
         under = min(frac, 1) * 100
         over = max(frac - 1, 0) / 0.25 * 100
-        col = CAT_HEX[x["category"]]
+        col = CAT_HEX_ROWS[x["category"]]
         is_over = a > p + 0.005
         val = f"{'▲ ' if is_over else ''}{money(a)} of {money(p)}"
         plan_zone = _bar([(under, col)], 8)
@@ -545,7 +550,7 @@ def render_html(r, secs, app_url):
                 cat = CAT_OF.get(k) if key == "week" else None
                 body.append(
                     f'<tr><td style="padding:5px 0;font-size:14px;color:{INK2};border-top:1px solid #f0f0f2;'
-                    f'{"font-weight:600;color:" + INK if last_total else ""}">{_chip(CAT_HEX[cat]) if cat else ""}{e(k)}</td>'
+                    f'{"font-weight:600;color:" + INK if last_total else ""}">{_chip(CAT_HEX_ROWS[cat]) if cat else ""}{e(k)}</td>'
                     f'<td style="padding:5px 0;font-size:14px;text-align:right;border-top:1px solid #f0f0f2;'
                     f'{"color:#8a3a00;font-weight:600;" if warn else ""}{"font-weight:600" if last_total else ""}">{e(v)}</td></tr>')
             parts.append(_table("".join(body)))

@@ -117,6 +117,13 @@ const BEDDING_FIELDS = [
   { key: 'bedding_bags',     label: 'Bedding, bags a cycle', unit: 'bags', step: 0.5,  min: 0 },
   { key: 'bedding_bag_cost', label: 'Bedding, price a bag',  unit: '$',    step: 0.01, min: 0 }
 ];
+/* Heating (036): LPG bottles a cycle x price a bottle. 0 bottles until set. */
+const HEATING_FIELDS = [
+  { key: 'heating_bottles',     label: 'Heating, LPG bottles a cycle', unit: 'bottles', step: 1,    min: 0 },
+  { key: 'heating_bottle_cost', label: 'Heating, price a bottle',      unit: '$',       step: 0.01, min: 0 }
+];
+const heatingCost = (a) => (a.heating_bottles != null
+  ? Math.round(Number(a.heating_bottles) * Number(a.heating_bottle_cost || 0) * 100) / 100 : 0);
 const beddingCost = (a) => (a.bedding_bags != null && a.bedding_bag_cost != null
   ? Math.round(Number(a.bedding_bags) * Number(a.bedding_bag_cost) * 100) / 100
   : Number(a.bedding_cost));
@@ -278,9 +285,12 @@ function renderGroup(group) {
   const grid = document.createElement('div');
   grid.className = 'setting-grid';
 
-  const fields = state.beddingBags && group.title === 'Costs per cycle'
+  let fields = state.beddingBags && group.title === 'Costs per cycle'
     ? group.fields.flatMap((f) => (f.key === 'bedding_cost' ? BEDDING_FIELDS : [f]))
     : group.fields;
+  if (group.title === 'Costs per cycle' && state.assumptions && 'heating_bottles' in state.assumptions) {
+    fields = fields.flatMap((f) => (f.key === 'utilities_cost' ? [...HEATING_FIELDS, f] : [f]));
+  }
   fields.forEach((f) => {
     const source = f.src === 'cycle' ? state.cycle : state.assumptions;
     const raw = Number(source[f.key]);
@@ -556,7 +566,7 @@ function model() {
     cutupLb * Number(a.cutup_packaging_lb) +
     birdsSold * Number(a.chilling_fee) +
     birdsSold * Number(a.transport_fee) +
-    beddingCost(a) + Number(a.utilities_cost) + Number(a.labour_cost) +
+    beddingCost(a) + heatingCost(a) + Number(a.utilities_cost) + Number(a.labour_cost) +
     Number(a.medication_cost) + Number(a.misc_cost);
 
   const liveKg = birdsSold * Number(a.live_weight_lb) * LB_PER_KG;
@@ -590,7 +600,7 @@ function contractModel({ birdsSold, totalNetLb, totalFeedKg, bags, feedCost, liv
     + (k.buyer_supplies_feed && k.inputs_deducted ? feed : 0);
 
   const cost = chicks + feed +
-    beddingCost(a) + Number(a.utilities_cost) + Number(a.labour_cost) +
+    beddingCost(a) + heatingCost(a) + Number(a.utilities_cost) + Number(a.labour_cost) +
     Number(a.medication_cost) + Number(a.misc_cost);
 
   const unitQty = k.price_basis === 'per_lb' ? liveLb : k.price_basis === 'per_kg' ? liveLb * LB_PER_KG : birdsSold;

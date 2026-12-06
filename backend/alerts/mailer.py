@@ -1,5 +1,6 @@
 """
-Roost — shared plumbing for the emailing jobs (feed_alerts.py, weekly_report.py).
+Roost — shared plumbing for the emailing jobs (feed_alerts.py, weekly_report.py,
+weather_alerts.py).
 
 Supabase over plain HTTP and Gmail over SMTP, both standard library only, so
 neither job has anything to install.
@@ -55,6 +56,15 @@ class Db:
 
     def insert(self, table, rows):
         return self._req("POST", table, rows, {"Prefer": "return=minimal"})
+
+    def upsert(self, table, rows, on_conflict):
+        """Insert, or update the row the unique key already names."""
+        return self._req("POST", f"{table}?on_conflict={on_conflict}", rows,
+                         {"Prefer": "resolution=merge-duplicates,return=minimal"})
+
+    def update(self, table, values, **filters):
+        return self._req("PATCH", f"{table}?{urllib.parse.urlencode(list(filters.items()))}", values,
+                         {"Prefer": "return=minimal"})
 
 
 def allowed_farms(farms, dry=False):

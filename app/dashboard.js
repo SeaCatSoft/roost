@@ -15,6 +15,7 @@ import {
   myRole, standardWeightAt as standardAt, formatShortDate
 } from './db.js';
 import { loadFeedAlerts, renderFeedAlerts } from './feedalerts.js';
+import { showWeatherBanner } from './weatherbanner.js';
 
 const screens = { setup: $('setupScreen'), auth: $('authScreen'), app: $('appScreen') };
 const show = (n) => Object.entries(screens).forEach(([k, el]) => { el.hidden = k !== n; });
@@ -215,6 +216,7 @@ async function boot() {
     // Not awaited: the store is farm-wide and matters even with no open
     // cycle, but it should never hold up the rest of the dashboard.
     loadFeedAlerts(farms[0].id).then((rows) => renderFeedAlerts($('feedAlerts'), rows));
+    showWeatherBanner(farms[0].id, $('feedAlerts'));   // today's weather warning, if any (037)
   }
 
   let cycle;

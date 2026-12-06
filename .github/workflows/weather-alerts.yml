@@ -1,0 +1,38 @@
+name: Weather warning emails
+
+on:
+  schedule:
+    # 10:00 UTC is 6am in Barbados (UTC-4, no daylight saving): the day's
+    # forecast, before the heat of the day. Adjust if the farm is elsewhere.
+    - cron: '0 10 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print what would be sent, without sending or saving'
+        type: boolean
+        default: true
+
+jobs:
+  weather:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # Standard library only — nothing to install.
+      - name: Check the weather and send warnings
+        working-directory: backend/alerts
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          # MET Norway requires an app name and contact details in every
+          # request. Set by the farm owner as a repository secret.
+          WEATHER_USER_AGENT: ${{ secrets.WEATHER_USER_AGENT }}
+          # Only these farms are ever emailed (1 = Goddard's Farm).
+          EMAIL_FARM_IDS: '1'
+        run: python weather_alerts.py ${{ inputs.dry_run && '--dry-run' || '' }}

@@ -948,3 +948,16 @@ button.pen-row:hover { background: color-mix(in srgb, var(--ink) 5%, transparent
 .settle-row > span:not(:first-child) { text-align: right; }
 .settle-row--head { border-top: 0; padding-block: 0 .25rem; font-size: .72rem; color: var(--ink-3); }
 .settle-row--strong { color: var(--ink); font-weight: 600; }
+
+/* ---------- Weather (037) ---------- */
+/* Outside and coop take categorical slots 1 and 2 — an adjacent pair the
+   palette validates in both modes. */
+:root { --wx-out: var(--cat-chicks); --wx-coop: var(--cat-feed); }
+.chart-legend__chip--line { height: 0; border-top: 2px dashed var(--chart-plan); border-radius: 0; width: 14px; }
+.settle-row--4 { grid-template-columns: minmax(0, 1fr) 3.6rem 5.4rem 5rem; }
+/* Levels always carry their word, never colour alone. */
+.wx-level { font-size: .72rem; font-weight: 600; padding: .12rem .5rem; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink-2); white-space: nowrap; }
+.wx-level--warning { background: var(--warn-bg); color: var(--ink); }
+.wx-level--warning::before, .wx-level--danger::before { content: "▲ "; }
+.wx-level--danger { background: color-mix(in srgb, #d70015 16%, transparent); color: var(--ink); }

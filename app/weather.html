@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Weather · Roost</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%231a7f37'/%3E%3Cellipse cx='46' cy='60' rx='26' ry='22' fill='%23fff'/%3E%3Ccircle cx='66' cy='38' r='14' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/styles.css">
+<link rel="stylesheet" href="app.css">
+<script src="../assets/theme-init.js"></script>
+</head>
+<body>
+
+<section id="setupScreen" class="auth" hidden>
+  <h1 class="headline">Almost there</h1>
+  <p class="subhead" style="margin-inline:auto">The app needs your Supabase project details before it can connect.</p>
+</section>
+
+<section id="authScreen" class="auth" hidden>
+  <h1 class="headline">Roost</h1>
+  <p class="subhead" style="margin-inline:auto;margin-bottom:2rem">Sign in to continue.</p>
+  <p><a class="btn btn--primary" href="./" style="width:100%;min-height:50px">Go to sign in</a></p>
+</section>
+
+<div id="appScreen" hidden>
+  <header class="app-bar">
+    <a class="app-bar__back" href="./" aria-label="Back">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+    </a>
+    <span class="app-bar__title">Weather</span>
+    <span class="app-bar__spacer"></span>
+    <button class="icon-btn" id="themeToggle" type="button" data-press aria-label="Switch appearance" aria-pressed="false">
+      <svg class="sun" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></svg>
+      <svg class="moon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+    </button>
+  </header>
+
+  <main class="app-shell">
+
+    <div id="appError" class="banner banner--error" hidden style="margin-top:1.25rem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 8.5v5M12 17h.01"/><circle cx="12" cy="12" r="9.5"/></svg>
+      <div id="appErrorText"></div>
+    </div>
+
+    <div id="appOk" class="banner banner--ok" hidden style="margin-top:1.25rem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+      <div id="appOkText"></div>
+    </div>
+
+    <section class="cycle-head">
+      <p class="caption" id="farmName">Loading…</p>
+      <h1 class="title" style="margin-block:.35rem .5rem">Extreme weather warning</h1>
+      <p class="caption" style="max-width:34rem">
+        Each morning Roost reads the next 24 hours of forecast for the farm,
+        works out how hot or cold a coop with no cooling is likely to get, and
+        emails the owners if it looks too hot or too cold for the age of the
+        birds in any pen.
+      </p>
+    </section>
+
+    <!-- ===== Today's outlook ===== -->
+    <section class="panel" id="outlookPanel" hidden>
+      <div class="panel__head">
+        <h2 class="panel__title" id="outlookTitle">Today</h2>
+      </div>
+      <p class="caption" id="outlookWhen" style="margin-top:.25rem"></p>
+      <div id="outlookPens" style="margin-top:.75rem"></div>
+      <div class="chart-legend" id="wxLegend" style="margin-top:1rem"></div>
+      <div class="chart-wrap" id="wxWrap">
+        <svg id="wxChart" role="img" aria-labelledby="wxDesc"><desc id="wxDesc">The next 24 hours: forecast air temperature outside, and the likely temperature inside the coop of the oldest flock, with the heat warning line for that flock.</desc></svg>
+        <div class="chart-tip" id="wxTip"></div>
+      </div>
+      <p class="caption" id="wxNote" style="margin-top:.6rem"></p>
+    </section>
+
+    <!-- ===== What each flock needs today ===== -->
+    <section class="panel" id="needsPanel" hidden>
+      <h2 class="panel__title">What each flock needs today</h2>
+      <p class="caption" style="margin-top:.25rem;margin-bottom:.75rem">
+        The ideal comes down from 30°C for day-old chicks by about 1°C every
+        three days, to 20°C. Heat is judged on how hot the air feels to the
+        birds, which counts the humidity too.
+      </p>
+      <div class="settle-table" id="needsTable"></div>
+    </section>
+
+    <!-- ===== Settings (owner) ===== -->
+    <section class="panel" id="setPanel" hidden>
+      <h2 class="panel__title">Warning settings</h2>
+
+      <label style="display:flex;gap:.6rem;align-items:flex-start;cursor:pointer;margin-top:1rem">
+        <input id="wxOn" type="checkbox" style="margin-top:.2rem;width:18px;height:18px;flex:none">
+        <span>
+          <span style="font-weight:500">Email the owners about extreme weather</span>
+          <span class="caption" style="display:block" id="wxOnHint">
+            Checked each morning at 6am. One email a day at most, only when a
+            pen looks too hot or too cold.
+          </span>
+        </span>
+      </label>
+
+      <div class="field" style="margin-top:1.25rem">
+        <label>The farm's location</label>
+        <p class="caption" id="locNow" style="margin:.1rem 0 .6rem">Not set yet.</p>
+        <div class="bulk-bar" style="margin:0">
+          <button class="btn btn--glass" type="button" id="gpsBtn" data-press>Use my location (GPS)</button>
+        </div>
+        <span class="field__hint" style="margin-top:.4rem">
+          Best done standing at the farm. Your phone or computer will ask first.
+        </span>
+      </div>
+
+      <div class="field" style="margin-top:1rem">
+        <label for="addrInput">Or type the address</label>
+        <div style="display:flex;gap:.5rem">
+          <input id="addrInput" type="text" placeholder="e.g. Six Cross Roads, St Philip, Barbados" style="flex:1">
+          <button class="btn btn--glass" type="button" id="addrBtn" data-press style="flex:none">Find</button>
+        </div>
+        <span class="field__hint">Looked up on OpenStreetMap. Pick the right match below.</span>
+        <div id="addrResults" style="margin-top:.5rem"></div>
+      </div>
+
+      <details class="rolebox" style="margin-top:.75rem">
+        <summary>Enter latitude and longitude instead</summary>
+        <div class="setting-grid" style="margin-top:.75rem">
+          <label class="setting">
+            <span class="setting__label">Latitude</span>
+            <span class="setting__input"><input id="latInput" type="number" inputmode="decimal" step="0.0001" min="-90" max="90"></span>
+          </label>
+          <label class="setting">
+            <span class="setting__label">Longitude</span>
+            <span class="setting__input"><input id="lonInput" type="number" inputmode="decimal" step="0.0001" min="-180" max="180"></span>
+          </label>
+        </div>
+        <button class="btn btn--glass" type="button" id="coordBtn" data-press
+                style="width:100%;min-height:42px;margin-top:.75rem">Use these</button>
+      </details>
+
+      <div class="field" style="margin-top:1.25rem">
+        <label>Email at</label>
+        <div class="segment segment--sm" id="levelSeg">
+          <button type="button" data-value="warning" aria-pressed="true" data-press>Warning or worse</button>
+          <button type="button" data-value="danger" aria-pressed="false" data-press>Danger only</button>
+        </div>
+        <span class="field__hint" style="margin-top:.35rem">
+          In hot weather, grown birds in a coop with no cooling reach a warning
+          on many afternoons. If the emails come too often, keep them for danger.
+        </span>
+      </div>
+
+      <div class="setting-grid" style="margin-top:1rem">
+        <label class="setting">
+          <span class="setting__label">Coop correction</span>
+          <span class="setting__input">
+            <input id="adjInput" type="number" inputmode="decimal" step="0.5" min="-5" max="5">
+            <span class="setting__unit">°C</span>
+          </span>
+        </label>
+      </div>
+      <p class="caption" id="adjHint" style="margin-top:.4rem">
+        Leave at 0 unless you know better. If a thermometer in the coop reads
+        warmer than Roost's estimate, add the difference here; cooler, take it off.
+      </p>
+
+      <button class="btn btn--primary" type="button" id="saveBtn" data-press
+              style="width:100%;min-height:46px;margin-top:1rem">Save</button>
+    </section>
+
+    <details class="rolebox" style="margin-top:1.25rem">
+      <summary>How the coop temperature is worked out</summary>
+      <div class="rolebox__body">
+        <p>A coop with no fans or cooling is the outside air plus what the building and the birds add:</p>
+        <p><strong>+1°C</strong> at night and <strong>+1.5°C</strong> by day, for the building and its air.<br>
+           <strong>Up to +2.5°C</strong> from the sun through the roof, peaking around midday, less under cloud.<br>
+           <strong>Up to +1.5°C</strong> from the birds' own heat, growing with them to about day 35.</p>
+        <p>So a clear midday with grown birds puts the coop about 5.5°C above the air outside; a night with chicks, about 1°C.
+           A well ventilated house is usually held within 2–3°C of outside, and nearly all the extra daytime heat comes through the roof.</p>
+        <p><strong>Too hot:</strong> how hot the air feels to the birds (temperature and humidity together) reaches the ideal + 6°C, and never below 31°C. <strong>Danger</strong> is 4°C beyond that: about 35°C for grown birds, where their body temperature starts to rise.<br>
+           <strong>Too cold:</strong> the coop falls 4°C below the ideal; <strong>danger</strong> 7°C below.</p>
+        <p class="caption">Sources: Aviagen, <em>Environmental Management in the Broiler House</em> and the Ross Broiler Pocket Guide;
+          Ontario OMAFRA, broiler husbandry; University of Kentucky, building heat gain; Tao &amp; Xin, broiler heat index.
+          Forecast data from MET Norway (api.met.no), CC BY 4.0. Place search © OpenStreetMap contributors.</p>
+      </div>
+    </details>
+  </main>
+</div>
+
+<script type="module" src="weather.js"></script>
+<script src="../assets/motion.js"></script>
+</body>
+</html>

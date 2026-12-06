@@ -19,6 +19,7 @@ import {
   loadPens, currentPen, selectPen, mountPenSwitcher, contractPriceText
 } from './db.js';
 import { loadFeedAlerts, renderFeedAlerts } from './feedalerts.js';
+import { showWeatherBanner } from './weatherbanner.js';
 
 const screens = {
   setup: $('setupScreen'), auth: $('authScreen'), deny: $('denyScreen'), app: $('appScreen')
@@ -74,6 +75,7 @@ async function boot() {
   $('farmTitle').textContent = state.farm.name;
   renderForecastOptIn();
   loadFeedAlerts(state.farm.id).then((rows) => renderFeedAlerts($('feedAlerts'), rows));
+  showWeatherBanner(state.farm.id, $('feedAlerts'));   // today's weather warning, if any (037)
 
   // Pens first (030): they decide which flock the panels below describe.
   // null means 030 has not been run, and the page behaves as it always did.

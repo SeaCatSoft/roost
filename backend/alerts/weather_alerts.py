@@ -244,6 +244,10 @@ def main():
     now_utc = datetime.now(timezone.utc)
 
     farms = allowed_farms(db.get("farms", select="*", weather_alerts="is.true"), dry=dry)
+    if not farms:
+        # Said plainly, so a quiet run is never mistaken for "no warnings".
+        print("No farm has the weather warning switched on (Weather screen: tick the box, "
+              "set the location, Save).")
     for farm in farms:
         if farm.get("weather_lat") is None or farm.get("weather_lon") is None:
             print(f"{farm['name']}: weather warning is on but no location is set.")
@@ -263,6 +267,13 @@ def main():
               + "; ".join(f"{p['pen']} day {p['day']} {p['level']}" for p in pens))
 
         if dry:
+            # Each pen's figures, whatever the level, so a test run shows
+            # what the model made of the day.
+            for p in pens:
+                print("  " + "\n  ".join(pen_lines(p)))
+                print(f"    feels like up to {p['max_feels']:.1f}°C at {p['max_at']}; "
+                      f"coop down to {p['min_coop']:.1f}°C at {p['min_at']}; "
+                      f"too hot from {p['hot_at']:.0f}, too cold below {p['cold_at']:.0f}")
             if emailable:
                 print("Subject:", subject_for(farm, pens))
                 print(body_for(farm, pens, hours, app_url))

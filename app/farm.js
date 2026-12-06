@@ -20,6 +20,7 @@ import {
 } from './db.js';
 import { loadFeedAlerts, renderFeedAlerts } from './feedalerts.js';
 import { showWeatherBanner } from './weatherbanner.js';
+import { renderHomeTiles } from './hometiles.js';
 
 const screens = {
   setup: $('setupScreen'), auth: $('authScreen'), deny: $('denyScreen'), app: $('appScreen')
@@ -57,6 +58,13 @@ async function boot() {
 
   show('app');
   showError(null);
+
+  // Four shortcuts at the top, everything else folded into groups below.
+  renderHomeTiles({
+    shortcutsEl: $('homeShortcuts'), groupsEl: $('homeGroups'), role,
+    shortcuts: ['flock', 'check', 'expenses', 'invoices'],
+    skip: ['farm']
+  });
 
   let { data: farms, error: farmsError } = await db.from('farms')
     .select('id, name, forecast_opt_in').order('id').limit(1);

@@ -961,3 +961,38 @@ button.pen-row:hover { background: color-mix(in srgb, var(--ink) 5%, transparent
 .wx-level--warning { background: var(--warn-bg); color: var(--ink); }
 .wx-level--warning::before, .wx-level--danger::before { content: "▲ "; }
 .wx-level--danger { background: color-mix(in srgb, #d70015 16%, transparent); color: var(--ink); }
+
+/* ---------- Home screens: shortcuts and folding groups (hometiles.js) ---------- */
+.shortcuts { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; margin-top: 1rem; }
+.shortcuts:empty { display: none; }
+.tile--big { min-height: 84px; padding: .8rem .35rem; gap: .4rem; font-size: .78rem; line-height: 1.2; }
+.tile--big svg { width: 24px; height: 24px; }
+
+.home-more { margin-top: 2rem; }
+/* minmax(0, 1fr): a long run of screen names must shorten with "…", not
+   widen the column past the screen. */
+.tile-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin-top: .75rem; }
+.tile-group {
+  background: var(--page-2); border-radius: var(--r-md); box-shadow: var(--shadow-1);
+  overflow: clip;
+}
+.tile-group > summary {
+  display: flex; align-items: center; gap: .75rem; min-height: 52px; padding: .6rem 1rem;
+  cursor: pointer; list-style: none;
+}
+.tile-group > summary::-webkit-details-marker { display: none; }
+.tile-group > summary::after {
+  content: ""; width: 8px; height: 8px; flex: none; margin-left: auto;
+  border-right: 2px solid var(--ink-3); border-bottom: 2px solid var(--ink-3);
+  transform: rotate(45deg); transition: transform .2s var(--ease-out);
+}
+.tile-group[open] > summary::after { transform: rotate(-135deg); }
+.tile-group__title { font-weight: 600; font-size: .9375rem; flex: none; }
+.tile-group__names {
+  font-size: .78rem; color: var(--ink-3); min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tile-group[open] .tile-group__names { visibility: hidden; }
+.tiles--group { margin: 0; padding: 0 .75rem .75rem; }
+.tiles--group .tile { box-shadow: none; background: color-mix(in srgb, var(--ink) 4%, transparent); min-height: 92px; }
+@media (prefers-reduced-motion: reduce) { .tile-group > summary::after { transition: none; } }

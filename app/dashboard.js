@@ -16,6 +16,7 @@ import {
 } from './db.js';
 import { loadFeedAlerts, renderFeedAlerts } from './feedalerts.js';
 import { showWeatherBanner } from './weatherbanner.js';
+import { renderHomeTiles } from './hometiles.js';
 
 const screens = { setup: $('setupScreen'), auth: $('authScreen'), app: $('appScreen') };
 const show = (n) => Object.entries(screens).forEach(([k, el]) => { el.hidden = k !== n; });
@@ -204,7 +205,14 @@ async function boot() {
   if (role !== 'owner') {
     document.querySelectorAll('[data-owner-only]').forEach((el) => { el.hidden = true; });
   }
-  $('farmTile').hidden = role !== 'owner';
+  // Four shortcuts under today's check — My Farm first for an owner — and
+  // everything else folded into groups at the foot of the page.
+  renderHomeTiles({
+    shortcutsEl: $('homeShortcuts'), groupsEl: $('homeGroups'), role,
+    shortcuts: ['farm', 'weights', 'feedstore', 'bedding', 'feed'].filter((k, i, all) =>
+      role === 'owner' ? i < 4 : k !== 'farm'),
+    skip: ['flock', 'check']
+  });
 
   // Which farm this is, before anything else. A farm with no cycle yet still
   // has a name, and the load below returns early in that case — so asking for

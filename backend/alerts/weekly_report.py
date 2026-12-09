@@ -40,6 +40,21 @@ LABELS = {
 BREED_STANDARD = {0: 42, 7: 185, 14: 465, 21: 940, 28: 1560, 35: 2270, 42: 2980}
 
 
+def breed_at(day):
+    """The standard, carried on past its last point at the last week's gain
+    (as app/growth.js breedWeightAt) — for scaling a target past day 42."""
+    keys = sorted(BREED_STANDARD)
+    if day >= keys[-1]:
+        gain = (BREED_STANDARD[keys[-1]] - BREED_STANDARD[keys[-2]]) / (keys[-1] - keys[-2])
+        return BREED_STANDARD[keys[-1]] + gain * (day - keys[-1])
+    return standard_at(day)
+
+
+def target_at(day, target_g, target_day):
+    end = breed_at(target_day)
+    return breed_at(day) * target_g / end if end else None
+
+
 def standard_at(day):
     keys = sorted(BREED_STANDARD)
     if day <= keys[0]:
@@ -145,8 +160,9 @@ def gather(db, farm, start, end):
                         order="day_number.desc", limit="1")
         sample = sample[0] if sample else None
 
-        assume = db.get("cycle_assumptions", select="bag_size_kg", cycle_id=f"eq.{cycle['id']}")
+        assume = db.get("cycle_assumptions", select="bag_size_kg,live_weight_lb", cycle_id=f"eq.{cycle['id']}")
         bag_kg = float(assume[0]["bag_size_kg"]) if assume else 30.0
+        target_g = float(assume[0]["live_weight_lb"]) * 453.59237 if assume and assume[0].get("live_weight_lb") else None
         opened = db.get("feed_bag_openings", select="opened_on",
                         cycle_id=f"eq.{cycle['id']}", opened_on=f"lte.{end.isoformat()}")
         bags_total = len(opened)
@@ -163,7 +179,7 @@ def gather(db, farm, start, end):
             "alive": alive, "placed": cycle["birds_placed"],
             "week_losses": week_losses, "mortality": prog.get("mortality_to_date"),
             "by_day": by_day, "placed_on": placed,
-            "sample": sample, "fcr": fcr, "bags_week": bags_week,
+            "sample": sample, "fcr": fcr, "bags_week": bags_week, "target_g": target_g,
         }
 
     # ---- Feed store
@@ -282,8 +298,18 @@ def sections(r):
             rows.append(("Mortality to date", f"{float(f['mortality']) * 100:.1f}%"))
         if f["sample"]:
             g = float(f["sample"]["avg_weight_g"])
-            std = standard_at(int(f["sample"]["day_number"]))
-            vs = f" ({'+' if g >= std else '−'}{abs(g / std - 1) * 100:.1f}% vs standard)" if std else ""
+            day = int(f["sample"]["day_number"])
+            std = standard_at(day)
+            parts = []
+            # The farm's own target first: the breed curve scaled to finish
+            # on the target weight on the target day (as app/growth.js).
+            if f.get("target_g") and std:
+                tgt = target_at(day, f["target_g"], f["target"])
+                if tgt:
+                    parts.append(f"{'+' if g >= tgt else '−'}{abs(g / tgt - 1) * 100:.1f}% vs target")
+            if std:
+                parts.append(f"{'+' if g >= std else '−'}{abs(g / std - 1) * 100:.1f}% vs standard")
+            vs = f" ({', '.join(parts)})" if parts else ""
             rows.append(("Latest weight", f"{num(g / 1000, 2)} kg on day {f['sample']['day_number']}{vs}"))
         if f["fcr"]:
             rows.append(("Feed conversion", num(f["fcr"], 2)))

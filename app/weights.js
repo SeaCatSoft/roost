@@ -11,6 +11,9 @@ import {
   db, isConfigured, $, today, daysBetween, banner, loadOpenCycle,
   myRole, canEdit, lockForViewer, standardWeightAt as standardAt
 } from './db.js';
+import { targetWeightAt } from './growth.js';
+
+const G_PER_LB = 453.59237;
 
 const screens = { setup: $('setupScreen'), auth: $('authScreen'), app: $('appScreen') };
 const show = (n) => Object.entries(screens).forEach(([k, el]) => { el.hidden = k !== n; });
@@ -45,6 +48,11 @@ async function boot() {
   $('dayInput').max = state.cycle.target_sale_age;
 
   state.editable = canEdit(await myRole());
+  // The farm's own target: live weight at sale, on the sale day, from
+  // Assumptions. The growth curve and every "vs" figure measure against it.
+  const { data: a } = await db.from('cycle_assumptions').select('live_weight_lb')
+    .eq('cycle_id', state.cycle.id).maybeSingle();
+  state.targetG = a && Number(a.live_weight_lb) > 0 ? Number(a.live_weight_lb) * G_PER_LB : null;
   await loadSamples();
 
   if (!state.editable) {
@@ -79,13 +87,18 @@ async function loadSamples() {
   renderHistory();
 }
 
+/* ---------- Against the target and the standard --------------------------- */
+const targetAt = (day) => (state.targetG ? targetWeightAt(day, state.targetG, state.cycle.target_sale_age) : null);
+const pctText = (pct) => `${pct >= 0 ? '+' : '−'}${fmt(Math.abs(pct), 1)}%`;
+
 /* ---------- Headline ------------------------------------------------------ */
 function renderHeadline() {
   const latest = state.samples[state.samples.length - 1];
 
   if (!latest) {
     $('latestWeight').textContent = '—';
-    $('vsStandard').textContent = '—';
+    $('vsTarget').textContent = '—';
+    $('vsStandard').textContent = '';
     $('uniformity').textContent = '—';
     return;
   }
@@ -93,12 +106,14 @@ function renderHeadline() {
   const g = Number(latest.avg_weight_g);
   $('latestWeight').textContent = g >= 1000 ? `${fmt(g / 1000, 2)} kg` : `${fmt(g)} g`;
 
+  // Against the farm's own target first; the breed standard underneath.
+  const tgt = targetAt(latest.day_number);
   const std = standardAt(latest.day_number);
-  if (std) {
-    const pct = ((g / std) - 1) * 100;
-    $('vsStandard').textContent = `${pct >= 0 ? '+' : '−'}${fmt(Math.abs(pct), 1)}%`;
-    $('vsStandard').style.color = pct < -8 ? 'var(--warn)' : '';
-  }
+  const pctT = tgt ? ((g / tgt) - 1) * 100 : null;
+  const pctS = std ? ((g / std) - 1) * 100 : null;
+  $('vsTarget').textContent = pctT !== null ? pctText(pctT) : (pctS !== null ? pctText(pctS) : '—');
+  $('vsTarget').style.color = (pctT ?? pctS ?? 0) < -8 ? 'var(--warn)' : '';
+  $('vsStandard').textContent = pctT !== null && pctS !== null ? `${pctText(pctS)} vs standard` : (pctT === null ? 'vs standard' : '');
 
   // Only present from 024_weight_uniformity.sql onward, and only for a
   // sample of two or more birds — a spread needs more than one bird to mean
@@ -115,6 +130,7 @@ function renderChart() {
 
   const maxG = Math.max(
     standardAt(lastDay),
+    state.targetG || 0,
     ...state.samples.map((s) => Number(s.avg_weight_g)),
     1
   ) * 1.08;
@@ -125,6 +141,27 @@ function renderChart() {
   const stdPts = [];
   for (let d = 0; d <= lastDay; d++) stdPts.push(`${x(d).toFixed(1)},${y(standardAt(d)).toFixed(1)}`);
   $('stdLine').setAttribute('d', 'M' + stdPts.join('L'));
+
+  // The curve to the farm's own target, ending on a marked point.
+  const mark = $('targetMark');
+  mark.textContent = '';
+  $('targetLegend').hidden = !state.targetG;
+  if (state.targetG) {
+    const tPts = [];
+    for (let d = 0; d <= lastDay; d++) tPts.push(`${x(d).toFixed(1)},${y(targetAt(d)).toFixed(1)}`);
+    $('targetLine').setAttribute('d', 'M' + tPts.join('L'));
+    const NSm = 'http://www.w3.org/2000/svg';
+    const c = document.createElementNS(NSm, 'circle');
+    c.setAttribute('cx', x(lastDay)); c.setAttribute('cy', y(state.targetG)); c.setAttribute('r', '4');
+    c.setAttribute('fill', 'var(--page-2)'); c.setAttribute('stroke', 'var(--ink-2)'); c.setAttribute('stroke-width', '2');
+    const t = document.createElementNS(NSm, 'text');
+    t.setAttribute('x', x(lastDay) - 7); t.setAttribute('y', y(state.targetG) - 7);
+    t.setAttribute('text-anchor', 'end'); t.setAttribute('font-size', '9'); t.setAttribute('fill', 'var(--ink-2)');
+    t.textContent = `Target ${fmt(state.targetG / G_PER_LB, 2)} lb`;
+    mark.append(c, t);
+  } else {
+    $('targetLine').setAttribute('d', '');
+  }
 
   const actPts = state.samples.map((s) =>
     `${x(s.day_number).toFixed(1)},${y(Number(s.avg_weight_g)).toFixed(1)}`);
@@ -174,8 +211,17 @@ function renderChart() {
   });
 
   $('growthNote').textContent = state.samples.length
-    ? 'Dashed line is the Ross 308 as-hatched objective. Substitute your own breed table if it differs.'
-    : 'No weighings yet. Record one below and it will appear against the standard.';
+    ? 'Solid grey is your target: the breed curve\'s shape, scaled to finish on your own target weight. Dashed is the Ross 308 as-hatched objective.'
+    : 'No weighings yet. Record one below and it will appear against your target and the standard.';
+  const note = $('targetNote');
+  note.textContent = state.targetG
+    ? `Target: ${fmt(state.targetG / G_PER_LB, 2)} lb (${fmt(state.targetG / 1000, 2)} kg) live on day ${lastDay} — the live weight at sale and sale age on Assumptions. `
+    : 'No target weight is set for this cycle. Set the live weight at sale on Assumptions. ';
+  const link = document.createElement('a');
+  link.href = 'assumptions.html';
+  link.textContent = 'Change it';
+  link.style.textDecoration = 'underline';
+  note.appendChild(link);
 }
 
 /* ---------- History ------------------------------------------------------- */
@@ -190,7 +236,8 @@ function renderHistory() {
 
   [...state.samples].reverse().forEach((s) => {
     const g = Number(s.avg_weight_g);
-    const std = standardAt(s.day_number);
+    // Against the target when there is one, the standard otherwise.
+    const std = targetAt(s.day_number) || standardAt(s.day_number);
     const pct = std ? ((g / std) - 1) * 100 : null;
 
     const row = document.createElement('div');

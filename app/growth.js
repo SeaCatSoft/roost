@@ -54,6 +54,16 @@ export function breedWeightAt(day) {
   return null;
 }
 
+/* The farm's own target, as a curve: the breed curve's shape, scaled so it
+   lands exactly on the target weight on the target day. A flock planned to
+   finish at 5.5 lb on day 42 is then measured against where it should be on
+   the way there, not only against the breed's own (heavier) objective. */
+export function targetWeightAt(day, targetG, targetDay) {
+  const end = breedWeightAt(targetDay);
+  if (!(targetG > 0) || !(end > 0)) return null;
+  return breedWeightAt(day) * (targetG / end);
+}
+
 /* Planned grams per bird per day on a day of the cycle, from the weekly
    intake curve; past the last week on file, the last week's rate. */
 function plannedIntakeG(curve, day) {

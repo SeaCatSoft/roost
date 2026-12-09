@@ -288,6 +288,7 @@ body { background: var(--page); }
 .legend__swatch { width: 14px; height: 3px; border-radius: 2px; flex: none; }
 .legend__swatch--plan { background: repeating-linear-gradient(90deg, var(--ink-3) 0 4px, transparent 4px 7px); }
 .legend__swatch--actual { background: var(--accent); }
+.legend__swatch--target { background: var(--ink-2); opacity: .8; }
 
 .phase-row + .phase-row { margin-top: 1rem; }
 .phase-row__top { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }

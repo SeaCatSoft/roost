@@ -55,8 +55,9 @@
           <div class="metric__v tnum" id="latestWeight">—</div>
         </div>
         <div>
-          <div class="metric__k">Vs standard</div>
-          <div class="metric__v tnum" id="vsStandard">—</div>
+          <div class="metric__k">Vs target</div>
+          <div class="metric__v tnum" id="vsTarget">—</div>
+          <div class="caption tnum" id="vsStandard" style="margin-top:.1rem"></div>
         </div>
         <div>
           <div class="metric__k">Uniformity</div>
@@ -70,19 +71,23 @@
       <div class="panel__head">
         <h2 class="panel__title">Growth</h2>
         <div class="legend">
-          <span class="legend__item"><i class="legend__swatch legend__swatch--plan"></i>Breed standard</span>
           <span class="legend__item"><i class="legend__swatch legend__swatch--actual"></i>Your flock</span>
+          <span class="legend__item" id="targetLegend" hidden><i class="legend__swatch legend__swatch--target"></i>Your target</span>
+          <span class="legend__item"><i class="legend__swatch legend__swatch--plan"></i>Breed standard</span>
         </div>
       </div>
       <svg id="growthChart" viewBox="0 0 340 190" role="img" aria-labelledby="growthDesc" style="width:100%;height:auto">
-        <desc id="growthDesc">Average bird weight by day, your samples against the breed standard.</desc>
+        <desc id="growthDesc">Average bird weight by day: your samples, the curve to your own target weight, and the breed standard.</desc>
         <g id="gGrid"></g>
         <path id="stdLine" fill="none" stroke="var(--ink-3)" stroke-width="2" stroke-dasharray="4 4" stroke-linejoin="round"/>
+        <path id="targetLine" fill="none" stroke="var(--ink-2)" stroke-width="2" stroke-linejoin="round" opacity=".8"/>
+        <g id="targetMark"></g>
         <path id="actLine" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
         <g id="actDots"></g>
         <g id="gLabels"></g>
       </svg>
       <p class="caption" id="growthNote" style="margin-top:.75rem"></p>
+      <p class="caption" id="targetNote" style="margin-top:.35rem"></p>
     </section>
 
     <!-- New weighing -->

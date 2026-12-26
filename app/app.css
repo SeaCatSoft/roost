@@ -997,3 +997,14 @@ button.pen-row:hover { background: color-mix(in srgb, var(--ink) 5%, transparent
 .tiles--group { margin: 0; padding: 0 .75rem .75rem; }
 .tiles--group .tile { box-shadow: none; background: color-mix(in srgb, var(--ink) 4%, transparent); min-height: 92px; }
 @media (prefers-reduced-motion: reduce) { .tile-group > summary::after { transition: none; } }
+
+/* ---------- Chick start checks (Weights) ---------- */
+.check-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2rem .75rem; align-items: baseline;
+  padding: .55rem 0; border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); }
+.check-row__label { font-size: .875rem; font-weight: 500; }
+.check-row__val { font-size: .875rem; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.check-row__note { grid-column: 1 / -1; font-size: .78rem; color: var(--ink-3); }
+/* Each verdict carries its word, never colour alone. */
+.check-row__val.is-good::before { content: "✓ "; color: var(--accent); }
+.check-row__val.is-bad { color: var(--warn); }
+.check-row__val.is-bad::before { content: "▲ "; }

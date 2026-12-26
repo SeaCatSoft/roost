@@ -12,6 +12,10 @@ import {
   myRole, canEdit, lockForViewer, standardWeightAt as standardAt
 } from './db.js';
 import { targetWeightAt } from './growth.js';
+import {
+  nextWeighIn, ageText, sampleSizeFor, uniformityFromCv, uniformityOf, broodingScore,
+  SEVEN_DAY_MULTIPLE, FIRST_WEEK_MORTALITY, CROP_FILL_TARGETS, VENT_TEMP
+} from './rossguide.js';
 
 const G_PER_LB = 453.59237;
 
@@ -23,7 +27,11 @@ if (!isConfigured) { show('setup'); throw new Error('Supabase is not configured'
 
 const TO_GRAMS = { g: 1, kg: 1000, lb: 453.59237 };
 
-const state = { cycle: null, unit: 'g', weights: [], samples: [], currentDay: 1, editable: false };
+const state = {
+  cycle: null, unit: 'g', weights: [], samples: [], currentDay: 1, editable: false,
+  // 038: the chick start; startOn is false before the migration.
+  start: null, startOn: false, birdsAlive: null, firstWeekLosses: 0
+};
 
 const fmt = (n, d = 0) =>
   Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -53,6 +61,18 @@ async function boot() {
   const { data: a } = await db.from('cycle_assumptions').select('live_weight_lb')
     .eq('cycle_id', state.cycle.id).maybeSingle();
   state.targetG = a && Number(a.live_weight_lb) > 0 ? Number(a.live_weight_lb) * G_PER_LB : null;
+
+  // The chick start, the birds alive (for Ross's sample size), and the
+  // losses in the first 7 days (cycle days 1-8).
+  const [cs, prog, losses] = await Promise.all([
+    db.from('chick_starts').select('*').eq('cycle_id', state.cycle.id).maybeSingle(),
+    db.from('v_cycle_progress').select('birds_alive').eq('cycle_id', state.cycle.id).maybeSingle(),
+    db.from('daily_checks').select('day_number, mortality, culls').eq('cycle_id', state.cycle.id).lte('day_number', 8)
+  ]);
+  state.startOn = !cs.error;
+  state.start = cs.data || null;
+  state.birdsAlive = prog.data ? Number(prog.data.birds_alive) : Number(state.cycle.birds_placed);
+  state.firstWeekLosses = (losses.data || []).reduce((n, r) => n + (r.mortality || 0) + (r.culls || 0), 0);
   await loadSamples();
 
   if (!state.editable) {
@@ -82,6 +102,7 @@ async function loadSamples() {
   if (error) { showError(`Could not load weighings: ${error.message}`); return; }
 
   state.samples = data || [];
+  renderStart();
   renderHeadline();
   renderChart();
   renderHistory();
@@ -94,6 +115,18 @@ const pctText = (pct) => `${pct >= 0 ? '+' : '−'}${fmt(Math.abs(pct), 1)}%`;
 /* ---------- Headline ------------------------------------------------------ */
 function renderHeadline() {
   const latest = state.samples[state.samples.length - 1];
+
+  // When Ross would weigh next: day-old, 7, 14, 21 days, weekly, and just
+  // before the sale.
+  const todayDay = Math.max(1, daysBetween(state.cycle.placed_on, today()) + 1);
+  const due = nextWeighIn(todayDay, state.samples.map((s) => s.day_number),
+    state.cycle.target_sale_age, !state.startOn || !!(state.start && state.start.chick_weight_g));
+  const wn = $('weighNext');
+  wn.textContent = '';
+  if (due) {
+    const when = due.day < todayDay ? 'overdue' : due.day === todayDay ? 'today' : `in ${due.day - todayDay} day${due.day - todayDay === 1 ? '' : 's'}`;
+    wn.textContent = `Next weigh-in: day ${due.day} (${ageText(due.day)}), ${when} — ${due.reason}.`;
+  }
 
   if (!latest) {
     $('latestWeight').textContent = '—';
@@ -120,8 +153,146 @@ function renderHeadline() {
   // anything. A weighing recorded before that migration, or as a single
   // bird, has no way to reconstruct this after the fact: only the average
   // was ever kept, not the individual weights behind it.
-  $('uniformity').textContent = latest.weight_cv_pct != null ? `${fmt(Number(latest.weight_cv_pct), 1)}%` : '—';
+  // Ross's uniformity: the share of birds within 10% of the average, read
+  // from the spread (CV) by Handbook Table 3.1.
+  const cvL = latest.weight_cv_pct != null ? Number(latest.weight_cv_pct) : null;
+  const uni = uniformityFromCv(cvL);
+  $('uniformity').textContent = uni != null ? `${fmt(uni)}%` : '—';
+  $('uniformitySub').textContent = cvL != null ? `within 10% · spread ${fmt(cvL, 1)}%` : '';
 }
+
+/* ---------- Chick start (038) ----------------------------------------------- */
+/* Ross's first-week checks, from the chick start and the flock's own
+   records. Shown from placement; the form is open until the day-old weight
+   is in. */
+function renderStart() {
+  $('startPanel').hidden = !state.startOn;
+  if (!state.startOn) return;
+  const cs = state.start || {};
+  const todayDay = Math.max(1, daysBetween(state.cycle.placed_on, today()) + 1);
+  const rows = [];
+  const add = (label, val, verdict, note) => rows.push({ label, val, verdict, note });
+
+  // 1. The 4.5x rule: weight 7 days after arrival (day 8) against day-old.
+  const s7 = state.samples.filter((s) => s.day_number >= 7 && s.day_number <= 9)
+    .sort((a, b) => Math.abs(a.day_number - 8) - Math.abs(b.day_number - 8))[0];
+  const chickG = cs.chick_weight_g ? Number(cs.chick_weight_g) : null;
+  if (s7 && chickG) {
+    const x = Number(s7.avg_weight_g) / chickG;
+    add('7-day weight', `${fmt(x, 2)}× day-old`, x >= SEVEN_DAY_MULTIPLE ? 'good' : 'bad',
+      `${fmt(Number(s7.avg_weight_g))} g on day ${s7.day_number} against ${fmt(chickG, 1)} g at arrival. ` +
+      `Ross: at least ${SEVEN_DAY_MULTIPLE}× (${fmt(chickG * SEVEN_DAY_MULTIPLE)} g).`);
+  } else if (chickG) {
+    add('7-day weight', `aim ≥ ${fmt(chickG * SEVEN_DAY_MULTIPLE)} g`, null,
+      `Weigh on day 8 (7 days old). Ross: at least ${SEVEN_DAY_MULTIPLE}× the day-old weight.`);
+  } else {
+    add('7-day weight', '—', null, 'Record the day-old weight below to check Ross\'s 4.5× rule on day 8.');
+  }
+
+  // 2. First-week mortality, cycle days 1-8.
+  const placed = Number(state.cycle.birds_placed) || 0;
+  if (placed) {
+    const pct = (state.firstWeekLosses / placed) * 100;
+    const done = todayDay > 8;
+    add(done ? 'First-week losses' : 'First-week losses so far', `${fmt(pct, 2)}%`,
+      pct > FIRST_WEEK_MORTALITY ? 'bad' : done ? 'good' : null,
+      `${fmt(state.firstWeekLosses)} of ${fmt(placed)} in the first 7 days. Ross: over ${FIRST_WEEK_MORTALITY}% is high — ` +
+      'check chick quality, brooding temperature and that every chick finds feed and water.');
+  }
+
+  // 3. Brooding score: CV day-old against CV at 7 days.
+  const score = broodingScore(cs.chick_cv_pct != null ? Number(cs.chick_cv_pct) : null,
+    s7 && s7.weight_cv_pct != null ? Number(s7.weight_cv_pct) : null);
+  if (score) {
+    add('Brooding (evenness)', `${score.label} (${score.diff >= 0 ? '+' : ''}${score.diff} CV)`,
+      score.diff <= 2 ? 'good' : score.diff > 3 ? 'bad' : null,
+      'How much more uneven the flock got from day-old to 7 days. Ross: over +3, review brooding before the next flock.');
+  }
+
+  // 4. Crop fill against Ross's targets.
+  CROP_FILL_TARGETS.forEach((t) => {
+    if (cs[t.key] == null) return;
+    const v = Number(cs[t.key]);
+    const ok = t.op === '>' ? v > t.target : v >= t.target;
+    add(`Full crops at ${t.hours} hours`, `${fmt(v)}%`, ok ? 'good' : 'bad',
+      ok ? '' : `Ross: ${t.op} ${t.target}%. Something is stopping chicks finding feed or water — check now.`);
+  });
+
+  // 5. Vent temperature.
+  if (cs.vent_temp_c != null) {
+    const v = Number(cs.vent_temp_c);
+    const ok = v >= VENT_TEMP[0] && v <= VENT_TEMP[1];
+    add('Vent temperature', `${fmt(v, 1)}°C`, ok ? 'good' : 'bad',
+      ok ? '' : (v < VENT_TEMP[0] ? 'Chicks are cold: raise the brooding temperature.' : 'Chicks are too warm: lower the temperature.') +
+        ` Ross: ${VENT_TEMP[0]}–${VENT_TEMP[1]}°C.`);
+  }
+
+  // 6. Dead on arrival, and the parent flock's age.
+  if (cs.dead_on_arrival) {
+    add('Dead on arrival', `${fmt(cs.dead_on_arrival)} (${fmt(placed ? cs.dead_on_arrival / placed * 100 : 0, 2)}%)`, null,
+      'Worth raising with the hatchery if it is more than a handful.');
+  }
+  if (cs.parent_flock_weeks != null && Number(cs.parent_flock_weeks) < 30) {
+    add('Young parent flock', `${cs.parent_flock_weeks} weeks`, null,
+      'Ross: chicks from parent flocks under 30 weeks want a start about 1°C warmer.');
+  }
+
+  const wrap = $('startChecks');
+  wrap.textContent = '';
+  rows.forEach((r) => {
+    const el = document.createElement('div');
+    el.className = 'check-row';
+    const l = document.createElement('span'); l.className = 'check-row__label'; l.textContent = r.label;
+    const v = document.createElement('span'); v.className = `check-row__val${r.verdict ? ` is-${r.verdict}` : ''}`; v.textContent = r.val;
+    el.append(l, v);
+    if (r.note) { const n = document.createElement('span'); n.className = 'check-row__note'; n.textContent = r.note; el.appendChild(n); }
+    wrap.appendChild(el);
+  });
+
+  // The form: filled from what is on file; open until the day-old weight is in.
+  $('startBox').open = !chickG && todayDay <= 10;
+  $('startSummary').textContent = state.start ? 'Change the chick start' : 'Record the chick start';
+  const set = (id, v) => { $(id).value = v == null ? '' : v; };
+  set('csArrived', cs.arrived_at ? toLocalInput(cs.arrived_at) : '');
+  set('csWeighed', cs.chicks_weighed); set('csWeight', cs.chick_weight_g); set('csCv', cs.chick_cv_pct);
+  set('csDoa', cs.dead_on_arrival ?? ''); set('csParent', cs.parent_flock_weeks);
+  set('csCrop2', cs.crop_fill_2h); set('csCrop8', cs.crop_fill_8h); set('csCrop24', cs.crop_fill_24h); set('csCrop48', cs.crop_fill_48h);
+  set('csVent', cs.vent_temp_c); set('csHatchery', cs.hatchery); set('csNotes', cs.notes);
+  $('csSaveBtn').hidden = !state.editable;
+}
+
+const toLocalInput = (iso) => {
+  const d = new Date(iso);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+$('csSaveBtn').addEventListener('click', async () => {
+  showError(null);
+  const num = (id) => ($(id).value === '' ? null : Number($(id).value));
+  const row = {
+    cycle_id: state.cycle.id,
+    arrived_at: $('csArrived').value ? new Date($('csArrived').value).toISOString() : null,
+    chicks_weighed: num('csWeighed'), chick_weight_g: num('csWeight'), chick_cv_pct: num('csCv'),
+    dead_on_arrival: num('csDoa') ?? 0, parent_flock_weeks: num('csParent'),
+    crop_fill_2h: num('csCrop2'), crop_fill_8h: num('csCrop8'), crop_fill_24h: num('csCrop24'), crop_fill_48h: num('csCrop48'),
+    vent_temp_c: num('csVent'),
+    hatchery: $('csHatchery').value.trim() || null, notes: $('csNotes').value.trim() || null,
+    updated_at: new Date().toISOString()
+  };
+  if (row.chick_weight_g != null && !(row.chick_weight_g >= 20 && row.chick_weight_g <= 80)) {
+    showError('A day-old chick weighs about 35–50 g. Check the weight is in grams, for one chick on average.');
+    return;
+  }
+  const btn = $('csSaveBtn');
+  btn.disabled = true; btn.textContent = 'Saving…';
+  const { error } = await db.from('chick_starts').upsert(row, { onConflict: 'cycle_id' });
+  btn.disabled = false; btn.textContent = 'Save chick start';
+  if (error) { showError(error.message); return; }
+  state.start = { ...(state.start || {}), ...row };
+  renderStart();
+  renderHeadline();
+});
 
 /* ---------- Chart --------------------------------------------------------- */
 function renderChart() {
@@ -139,7 +310,7 @@ function renderChart() {
   const y = (g) => H - B - ((g / maxG) * (H - T - B));
 
   const stdPts = [];
-  for (let d = 0; d <= lastDay; d++) stdPts.push(`${x(d).toFixed(1)},${y(standardAt(d)).toFixed(1)}`);
+  for (let d = 1; d <= lastDay; d++) stdPts.push(`${x(d).toFixed(1)},${y(standardAt(d)).toFixed(1)}`);
   $('stdLine').setAttribute('d', 'M' + stdPts.join('L'));
 
   // The curve to the farm's own target, ending on a marked point.
@@ -148,7 +319,7 @@ function renderChart() {
   $('targetLegend').hidden = !state.targetG;
   if (state.targetG) {
     const tPts = [];
-    for (let d = 0; d <= lastDay; d++) tPts.push(`${x(d).toFixed(1)},${y(targetAt(d)).toFixed(1)}`);
+    for (let d = 1; d <= lastDay; d++) tPts.push(`${x(d).toFixed(1)},${y(targetAt(d)).toFixed(1)}`);
     $('targetLine').setAttribute('d', 'M' + tPts.join('L'));
     const NSm = 'http://www.w3.org/2000/svg';
     const c = document.createElementNS(NSm, 'circle');
@@ -389,6 +560,13 @@ function recalc() {
   $('tallyCount').textContent = n;
   $('tallyAvg').textContent = mean >= 1000 ? `${fmt(mean / 1000, 2)} kg` : `${fmt(mean)} g`;
   $('tallyCv').textContent = cv != null ? `${fmt(cv, 1)}%` : '—';
+  const uni = uniformityOf(state.weights);
+  $('tallyUni').textContent = uni != null ? `${fmt(uni)}% within 10%` : '';
+  // Ross's sample: 100 birds or 1% of the flock, more for an uneven flock.
+  const need = sampleSizeFor(state.birdsAlive, cv);
+  $('tallySample').textContent = n >= need
+    ? `${n} birds — enough for Ross's estimate (within about 2% of the true average).`
+    : `Ross recommends at least ${fmt(need)} birds for this flock${cv != null && cv > 10 ? ' (more, because it is uneven)' : ''}, from at least 3 spots. ${fmt(need - n)} to go.`;
 
   const messages = [];
 
@@ -408,7 +586,7 @@ function recalc() {
     );
   }
   if (n < 10) {
-    messages.push(`${n} bird${n === 1 ? '' : 's'} is a small sample; ten or more is far steadier.`);
+    messages.push(`${n} bird${n === 1 ? '' : 's'} is a very small sample; the average could easily be well off.`);
   }
 
   warn.hidden = messages.length === 0;

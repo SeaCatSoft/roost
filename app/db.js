@@ -66,9 +66,16 @@ export const BREED_STANDARD = {
   0: 42, 7: 185, 14: 465, 21: 940, 28: 1560, 35: 2270, 42: 2980
 };
 
+/* Day 1 of a Roost cycle is the day the chicks arrive — Ross's "day-old",
+   age 0. Ross's tables run by age, so a cycle day is looked up one day
+   younger: day 8 is "7 days of age". Every lookup goes through this, so a
+   weighing is never held against birds a day older than it is. */
+export const ageOfDay = (day) => Math.max(0, Number(day) - 1);
+
 /* Linear between the published points; flat outside them rather than
-   extrapolating a curve past where the breed data stops. */
-export function standardWeightAt(day) {
+   extrapolating a curve past where the breed data stops. Takes a CYCLE day. */
+export function standardWeightAt(cycleDay) {
+  const day = ageOfDay(cycleDay);
   const keys = Object.keys(BREED_STANDARD).map(Number).sort((a, b) => a - b);
   if (day <= keys[0]) return BREED_STANDARD[keys[0]];
   if (day >= keys[keys.length - 1]) return BREED_STANDARD[keys[keys.length - 1]];

@@ -110,7 +110,8 @@ COLD_ADVICE = ("Have the brooders or LPG heaters ready and lit before it drops. 
 
 
 def pen_lines(p):
-    head = f"{p['pen']} — {p['cycle']}, day {p['day']} (ideal {p['ideal']:.0f}°C)"
+    head = (f"{p['pen']} — {p['cycle']}, day {p['day']} (ideal {p['ideal']:.0f}°C"
+            + (f" at {p['rh']}% humidity)" if p.get('rh') is not None else ")"))
     lines = []
     if "hot" in p["kinds"]:
         lines.append(f"  HEAT {LEVEL_WORD[p['level_hot']]} {', '.join(p['hot_windows'])}: "
@@ -161,8 +162,8 @@ def body_for(farm, pens, hours, app_url):
         "How this is worked out: the coop is taken as the outside air plus 1-1.5°C for the "
         "building, up to 2.5°C from the sun through the roof around midday, and up to 1.5°C "
         "from the birds as they grow — a coop with no fans or cooling. Heat is judged on how "
-        "hot it feels to the birds (temperature and humidity together); the ideal comes down "
-        "from 30°C for chicks to 20°C by about day 30. If your coop runs hotter or cooler "
+        "hot it feels to the birds (temperature and humidity together); the ideal is Ross's, "
+        "by age and humidity. If your coop runs hotter or cooler "
         "than this, set the correction on the Weather screen.",
         "",
         f"Weather screen: {app_url.rstrip('/')}/weather.html",

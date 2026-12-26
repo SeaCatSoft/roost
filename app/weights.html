@@ -62,8 +62,10 @@
         <div>
           <div class="metric__k">Uniformity</div>
           <div class="metric__v tnum" id="uniformity">—</div>
+          <div class="caption tnum" id="uniformitySub" style="margin-top:.1rem"></div>
         </div>
       </div>
+      <p class="caption" id="weighNext" style="margin-top:.9rem"></p>
     </section>
 
     <!-- Growth curve -->
@@ -88,6 +90,83 @@
       </svg>
       <p class="caption" id="growthNote" style="margin-top:.75rem"></p>
       <p class="caption" id="targetNote" style="margin-top:.35rem"></p>
+    </section>
+
+    <!-- Chick start (038): Ross's first-week checks -->
+    <section class="panel" id="startPanel" hidden>
+      <div class="panel__head">
+        <h2 class="panel__title">Chick start</h2>
+      </div>
+      <p class="caption" style="margin-top:.25rem;margin-bottom:.75rem">
+        Ross's first-week checks. By 7 days old the chicks should weigh at least
+        4.5 times what they weighed on arrival, and fewer than 1% should be lost.
+      </p>
+      <div id="startChecks"></div>
+      <details class="rolebox" id="startBox" style="margin-top:1rem">
+        <summary id="startSummary">Record the chick start</summary>
+        <div class="rolebox__body">
+          <p class="caption" style="margin-bottom:.75rem">
+            Weigh the chicks of 3 boxes (or 1% of them) one by one as they arrive.
+            Feel the crops of 30–40 chicks from 3–4 spots at each check.
+          </p>
+        <div class="setting-grid">
+          <label class="setting">
+            <span class="setting__label">Arrived</span>
+            <span class="setting__input"><input id="csArrived" type="datetime-local"></span>
+          </label>
+          <label class="setting">
+            <span class="setting__label">Chicks weighed</span>
+            <span class="setting__input"><input id="csWeighed" type="number" inputmode="numeric" min="1" step="1"></span>
+          </label>
+          <label class="setting">
+            <span class="setting__label">Average day-old weight</span>
+            <span class="setting__input"><input id="csWeight" type="number" inputmode="decimal" min="20" max="80" step="0.1"><span class="setting__unit">g</span></span>
+          </label>
+          <label class="setting">
+            <span class="setting__label">Spread (CV%)</span>
+            <span class="setting__input"><input id="csCv" type="number" inputmode="decimal" min="0" max="49" step="0.1"><span class="setting__unit">%</span></span>
+          </label>
+          <label class="setting">
+            <span class="setting__label">Dead on arrival</span>
+            <span class="setting__input"><input id="csDoa" type="number" inputmode="numeric" min="0" step="1"></span>
+          </label>
+          <label class="setting">
+            <span class="setting__label">Parent flock age</span>
+            <span class="setting__input"><input id="csParent" type="number" inputmode="numeric" min="20" max="80" step="1"><span class="setting__unit">weeks</span></span>
+          </label>
+          <label class="setting">
+            <span class="setting__label">Full crops at 2 hours</span>
+            <span class="setting__input"><input id="csCrop2" type="number" inputmode="decimal" min="0" max="100" step="1"><span class="setting__unit">%</span></span>
+          </label>
+          <label class="setting">
+            <span class="setting__label">Full crops at 8 hours</span>
+            <span class="setting__input"><input id="csCrop8" type="number" inputmode="decimal" min="0" max="100" step="1"><span class="setting__unit">%</span></span>
+          </label>
+          <label class="setting">
+            <span class="setting__label">Full crops at 24 hours</span>
+            <span class="setting__input"><input id="csCrop24" type="number" inputmode="decimal" min="0" max="100" step="1"><span class="setting__unit">%</span></span>
+          </label>
+          <label class="setting">
+            <span class="setting__label">Full crops at 48 hours</span>
+            <span class="setting__input"><input id="csCrop48" type="number" inputmode="decimal" min="0" max="100" step="1"><span class="setting__unit">%</span></span>
+          </label>
+          <label class="setting">
+            <span class="setting__label">Vent temperature</span>
+            <span class="setting__input"><input id="csVent" type="number" inputmode="decimal" min="30" max="45" step="0.1"><span class="setting__unit">°C</span></span>
+          </label>
+        </div>
+          <div class="field" style="margin-top:.75rem">
+            <label for="csHatchery">Hatchery</label>
+            <input id="csHatchery" type="text" maxlength="80" placeholder="Optional">
+          </div>
+          <div class="field">
+            <label for="csNotes">Notes</label>
+            <input id="csNotes" type="text" maxlength="300" placeholder="Optional — chick quality, delays, anything seen">
+          </div>
+          <button class="btn btn--primary" type="button" id="csSaveBtn" data-press
+                  style="width:100%;min-height:44px;margin-top:.5rem">Save chick start</button>
+        </div>
+      </details>
     </section>
 
     <!-- New weighing -->
@@ -117,8 +196,8 @@
         </div>
         <span class="field__hint">
           One bird at a time — the number pad stays up, so you never need a space bar.
-          Weigh ten or more from different parts of the house: a sample from one
-          corner tells you about that corner, not the flock.
+          Ross: weigh at least 100 birds (or 1% of the flock), caught from at least
+          3 spots away from doors and walls — one corner tells you about that corner.
         </span>
       </div>
 
@@ -145,8 +224,10 @@
         <div>
           <div class="metric__k">Spread</div>
           <div class="metric__v tnum" id="tallyCv">—</div>
+          <div class="caption tnum" id="tallyUni"></div>
         </div>
       </div>
+      <p class="caption" id="tallySample" style="margin-top:.6rem"></p>
 
       <div id="tallyWarn" class="banner banner--warn" hidden style="margin-top:1rem"></div>
 

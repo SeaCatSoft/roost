@@ -40,13 +40,20 @@ LABELS = {
 BREED_STANDARD = {0: 42, 7: 185, 14: 465, 21: 940, 28: 1560, 35: 2270, 42: 2980}
 
 
+def age_of(day):
+    """Day 1 of a cycle is day-old (age 0) in Ross's tables, as app/db.js
+    ageOfDay: a cycle day is looked up one day younger."""
+    return max(0, int(day) - 1)
+
+
 def breed_at(day):
     """The standard, carried on past its last point at the last week's gain
-    (as app/growth.js breedWeightAt) — for scaling a target past day 42."""
+    (as app/growth.js breedWeightAt) — for scaling a target past day 42.
+    Takes a CYCLE day."""
     keys = sorted(BREED_STANDARD)
-    if day >= keys[-1]:
+    if age_of(day) >= keys[-1]:
         gain = (BREED_STANDARD[keys[-1]] - BREED_STANDARD[keys[-2]]) / (keys[-1] - keys[-2])
-        return BREED_STANDARD[keys[-1]] + gain * (day - keys[-1])
+        return BREED_STANDARD[keys[-1]] + gain * (age_of(day) - keys[-1])
     return standard_at(day)
 
 
@@ -55,7 +62,8 @@ def target_at(day, target_g, target_day):
     return breed_at(day) * target_g / end if end else None
 
 
-def standard_at(day):
+def standard_at(cycle_day):
+    day = age_of(cycle_day)
     keys = sorted(BREED_STANDARD)
     if day <= keys[0]:
         return BREED_STANDARD[keys[0]]

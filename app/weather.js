@@ -30,10 +30,35 @@ const state = { farm: null, isOwner: false, loc: null, level: 'warning', outlook
 const t1 = (n) => `${Number(n).toFixed(0)}°C`;
 
 /* ---------- The birds' needs (mirrors coop_climate.py) -------------------- */
-const idealTemp = (day) => Math.max(20, 30 - (Math.max(day, 1) - 1) / 3);
-function limits(day) {
-  const ideal = idealTemp(day);
-  const hotWarn = Math.max(ideal + 6, 31);
+/* Ross's table: the air temperature birds need at each age, by humidity —
+   humid air feels warmer, so they need less of it. Day 1 is day-old. */
+const ROSS_AGES = [0, 3, 6, 9, 12, 15, 18, 21, 24, 27];
+const ROSS_TEMP = {
+  40: [36.0, 33.7, 32.5, 31.3, 30.2, 29.0, 27.7, 26.9, 25.7, 24.8],
+  50: [33.2, 31.2, 29.9, 28.6, 27.8, 26.8, 25.5, 24.7, 23.5, 22.7],
+  60: [30.8, 28.9, 27.7, 26.7, 25.7, 24.8, 23.6, 22.7, 21.7, 20.7],
+  70: [29.2, 27.3, 26.0, 25.0, 24.0, 23.0, 21.9, 21.3, 20.2, 19.3],
+  80: [27.0, 26.0, 24.0, 23.0, 23.0, 22.0, 21.0, 20.0, 19.0, 18.0]
+};
+function byAge(row, age) {
+  if (age <= ROSS_AGES[0]) return row[0];
+  if (age >= ROSS_AGES[ROSS_AGES.length - 1]) return row[row.length - 1];
+  for (let i = 0; i < ROSS_AGES.length - 1; i++) {
+    const a = ROSS_AGES[i], b = ROSS_AGES[i + 1];
+    if (age >= a && age <= b) return row[i] + (row[i + 1] - row[i]) * (age - a) / (b - a);
+  }
+  return row[row.length - 1];
+}
+function idealTemp(day, rh = 60) {
+  const age = Math.max(day - 1, 0);
+  const h = Math.min(Math.max(Number(rh), 40), 80);
+  const lo = Math.min(Math.floor(h / 10) * 10, 70);
+  const tLo = byAge(ROSS_TEMP[lo], age), tHi = byAge(ROSS_TEMP[lo + 10], age);
+  return tLo + (tHi - tLo) * (h - lo) / 10;
+}
+function limits(day, rh = 60) {
+  const ideal = idealTemp(day, rh);
+  const hotWarn = Math.max(idealTemp(day) + 6, 31);
   return { ideal, hotWarn, hotDanger: hotWarn + 4, coldWarn: ideal - 4, coldDanger: ideal - 7 };
 }
 
@@ -62,6 +87,9 @@ async function boot() {
   ]);
   state.outlook = outlook.data && outlook.data[0];
 
+  // Today's humidity, from this morning's outlook, for the ideal temperature.
+  const hrs = state.outlook && state.outlook.for_date === today() ? (state.outlook.hours || []) : [];
+  state.rh = hrs.length ? hrs.reduce((n, h) => n + Number(h.rh), 0) / hrs.length : null;
   renderNeeds(pens || []);
   renderOutlook();
   renderSettings();
@@ -75,11 +103,11 @@ function renderNeeds(pens) {
   wrap.textContent = '';
   const head = document.createElement('div');
   head.className = 'settle-row settle-row--head settle-row--4';
-  head.innerHTML = '<span>Pen</span><span>Ideal</span><span>Too hot</span><span>Too cold</span>';
+  head.innerHTML = `<span>Pen</span><span>Ideal${state.rh != null ? ` at ${Math.round(state.rh)}%` : ''}</span><span>Too hot</span><span>Too cold</span>`;
   wrap.appendChild(head);
   flocks.forEach((p) => {
     const day = Math.max(1, daysBetween(p.placed_on, today()) + 1);
-    const l = limits(day);
+    const l = limits(day, state.rh ?? 60);
     const row = document.createElement('div');
     row.className = 'settle-row settle-row--4';
     const name = document.createElement('span');

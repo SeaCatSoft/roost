@@ -8,6 +8,7 @@ import {
   db, isConfigured, $, today, daysBetween, banner, phaseForDay, loadOpenCycle,
   myRole, canEdit, lockForViewer
 } from './db.js';
+import { nextWeighIn, ageText } from './rossguide.js';
 
 const screens = {
   setup: $('setupScreen'),
@@ -185,6 +186,38 @@ async function loadBedding() {
   }
 }
 
+/* ---------- Weigh-in days (Ross) ------------------------------------------ */
+/* A reminder when Ross would weigh today (day-old, 7, 14, 21 days, weekly,
+   and just before the sale) and it has not been done; and, in the first
+   days, a prompt for the chick start. Says nothing on other days. */
+async function loadWeighDue() {
+  const box = $('weighDue');
+  box.textContent = '';
+  const [samples, start] = await Promise.all([
+    db.from('sample_weights').select('day_number').eq('cycle_id', state.cycle.id),
+    db.from('chick_starts').select('chick_weight_g').eq('cycle_id', state.cycle.id).maybeSingle()
+  ]);
+  const startOn = !start.error;
+  const startDone = !startOn || !!(start.data && start.data.chick_weight_g);
+  const due = nextWeighIn(state.dayNumber, (samples.data || []).map((s) => s.day_number),
+    state.cycle.target_sale_age, startDone);
+  if (!due || due.day > state.dayNumber) return;
+
+  const el = document.createElement('div');
+  el.className = 'banner banner--warn';
+  el.style.marginTop = '1rem';
+  el.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v16M4 8h16"/><path d="M7 8l-3 7h6zM17 8l-3 7h6z"/></svg><div></div>';
+  el.lastChild.textContent = due.day === 1
+    ? 'Chick start: weigh 3 boxes of chicks one by one, count any dead on arrival, and check crop fill. '
+    : `Weigh-in ${due.day < state.dayNumber ? 'overdue' : 'today'}: Ross weighs at ${ageText(due.day)} — ${due.reason}. `;
+  const a = document.createElement('a');
+  a.href = 'weights.html';
+  a.textContent = due.day === 1 ? 'Record it on Weights' : 'Weigh now';
+  a.style.textDecoration = 'underline';
+  el.lastChild.appendChild(a);
+  box.appendChild(el);
+}
+
 /* ---------- Load ---------------------------------------------------------- */
 async function boot() {
   const { data: { session } } = await db.auth.getSession();
@@ -222,7 +255,7 @@ async function boot() {
     state.session = 'DAY';
   }
 
-  await Promise.all([loadProgress(), loadExistingCheck(), loadBedding()]);
+  await Promise.all([loadProgress(), loadExistingCheck(), loadBedding(), loadWeighDue()]);
 
   if (!canEdit(await myRole())) {
     lockForViewer($('checkForm'), 'You have view-only access. Today\'s figures are shown, but cannot be changed.');

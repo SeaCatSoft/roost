@@ -32,12 +32,14 @@
        not the average.
    ========================================================================== */
 
-import { BREED_STANDARD, daysBetween } from './db.js';
+import { BREED_STANDARD, daysBetween, ageOfDay } from './db.js';
 
 /* The breed standard, extended past its last point at the last week's
    daily gain rather than held flat (db.js's standardWeightAt holds it flat,
    which is right for drawing a chart, wrong for forecasting a late pickup). */
-export function breedWeightAt(day) {
+export function breedWeightAt(cycleDay) {
+  // A cycle day, looked up at its age (day 1 = day-old): see db.js ageOfDay.
+  const day = ageOfDay(cycleDay);
   const keys = Object.keys(BREED_STANDARD).map(Number).sort((a, b) => a - b);
   const first = keys[0], last = keys[keys.length - 1], prev = keys[keys.length - 2];
   if (day <= first) return BREED_STANDARD[first];
@@ -82,7 +84,7 @@ function plannedIntakeG(curve, day) {
      birdsAlive  birds alive today
      curve       [{ week, g_per_bird_per_day }]
    Returns { ok, reason } or a model with at(day). */
-export function buildForecast({ placedOn, todayDay, samples, openings, bagSizeKg, birdsAlive, curve }) {
+export function buildForecast({ placedOn, todayDay, samples, openings, bagSizeKg, birdsAlive, curve, chickG = null }) {
   const s = (samples || [])
     .map((x) => ({ day: Number(x.day_number), g: Number(x.avg_weight_g) }))
     .filter((x) => x.day > 0 && x.g > 0)
@@ -110,7 +112,7 @@ export function buildForecast({ placedOn, todayDay, samples, openings, bagSizeKg
   // more back and the latest, over the weight gained. With only one
   // weigh-in, everything since the chicks arrived (42 g at day 0).
   const base = s.slice(0, -1).reverse().find((x) => latest.day - x.day >= 7)
-    || (s.length > 1 ? s[s.length - 2] : { day: 0, g: BREED_STANDARD[0] });
+    || (s.length > 1 ? s[s.length - 2] : { day: 1, g: chickG || BREED_STANDARD[0] });
   const gain = latest.g - base.g;
   const eaten = feedPerBirdG(base.day, latest.day);
   let fcr = gain > 0 && eaten > 0 ? eaten / gain : null;

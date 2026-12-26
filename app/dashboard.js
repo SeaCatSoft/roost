@@ -16,6 +16,7 @@ import {
 } from './db.js';
 import { loadFeedAlerts, renderFeedAlerts } from './feedalerts.js';
 import { showWeatherBanner } from './weatherbanner.js';
+import { showHealthBanner } from './healthbanner.js';
 import { renderHomeTiles } from './hometiles.js';
 
 const screens = { setup: $('setupScreen'), auth: $('authScreen'), app: $('appScreen') };
@@ -225,6 +226,7 @@ async function boot() {
     // cycle, but it should never hold up the rest of the dashboard.
     loadFeedAlerts(farms[0].id).then((rows) => renderFeedAlerts($('feedAlerts'), rows));
     showWeatherBanner(farms[0].id, $('feedAlerts'));   // today's weather warning, if any (037)
+    showHealthBanner(farms[0].id, $('feedAlerts'));    // withdrawal, catch countdown, water (039)
   }
 
   let cycle;

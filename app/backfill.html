@@ -177,6 +177,10 @@
       <label>Health</label>
       <div class="segment segment--sm" id="sHealth" style="flex-wrap:wrap"><button type="button" data-value="" aria-pressed="false" data-press>Not recorded</button><button type="button" data-value="Normal" aria-pressed="false" data-press>Normal</button><button type="button" data-value="Off-feed" aria-pressed="false" data-press>Off-feed</button><button type="button" data-value="Coughing" aria-pressed="false" data-press>Coughing</button><button type="button" data-value="Lame" aria-pressed="false" data-press>Lame</button></div>
     </div>
+    <div class="field" id="sWaterAmountField" hidden>
+      <label for="sWaterAmount" id="sWaterAmountLabel">Water meter reading</label>
+      <input id="sWaterAmount" type="number" inputmode="decimal" min="0" step="0.1" placeholder="Not recorded">
+    </div>
     <div class="field">
       <label for="sTemp">House temperature (°C)</label>
       <input id="sTemp" type="number" inputmode="decimal" step="0.1" placeholder="Not recorded">

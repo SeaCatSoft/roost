@@ -40,7 +40,10 @@ const state = {
   health: 'Normal',
   bagOpened: false,
   // Bedding laid (035). beddingOn: the farm logs bedding on the daily check.
-  beddingOn: false, bedLaid: false, bedKind: 'top_up', bedStock: null
+  beddingOn: false, bedLaid: false, bedKind: 'top_up', bedStock: null,
+  // Water amount (039): 'off', 'meter' or 'litres'; lastMeter: the reading
+  // before this check, to work out litres and catch a typo.
+  waterMode: 'off', lastMeter: null
 };
 
 /* ---------- Auth --------------------------------------------------------- */
@@ -99,6 +102,7 @@ document.querySelectorAll('[data-segment="session"] button').forEach((btn) => {
     state.session = btn.getAttribute('data-value');
     resetForm();
     await loadExistingCheck();
+    await setupWater();
   });
 });
 
@@ -107,6 +111,7 @@ function resetForm() {
   $('culls').value = 0;
   $('temp').value = '';
   $('notes').value = '';
+  $('waterAmount').value = '';
   setSegment('water', 'OK');
   setSegment('litter', 'Dry');
   setSegment('health', 'Normal');
@@ -175,6 +180,8 @@ async function loadBedding() {
     ? await db.from('v_bedding_stock').select('on_hand, cost_per_bag').eq('farm_id', f.id)
     : { error: true };
   state.beddingOn = !stock.error && !!f && f.track_bedding !== false;
+  state.waterMode = (f && f.water_tracking) || 'off';
+  await setupWater();
   $('beddingBlock').hidden = !state.beddingOn;
   if (!state.beddingOn) return;
   const row = (stock.data || [])[0];
@@ -185,6 +192,50 @@ async function loadBedding() {
       'Each bag laid comes out of it and is costed to this flock.';
   }
 }
+
+/* ---------- Water amount (039) --------------------------------------------- */
+/* A meter reading, or the litres used since the last check, when the farm
+   records water (Health). The hint gives the last reading, and once a new
+   one is typed, the litres it means. */
+async function setupWater() {
+  const on = state.waterMode === 'meter' || state.waterMode === 'litres';
+  $('waterAmountField').hidden = !on;
+  if (!on) return;
+  const meter = state.waterMode === 'meter';
+  $('waterAmountLabel').textContent = meter ? 'Water meter reading' : 'Water used since the last check (litres)';
+  state.lastMeter = null;
+  if (meter) {
+    const { data } = await db.from('daily_checks').select('day_number, session, water_meter')
+      .eq('cycle_id', state.cycle.id).not('water_meter', 'is', null);
+    const rank = { AM: 1, DAY: 1, PM: 2 };
+    const mine = [state.dayNumber, rank[state.session] || 1];
+    const before = (data || []).filter((r) => r.day_number < mine[0] ||
+      (r.day_number === mine[0] && (rank[r.session] || 1) < mine[1]))
+      .sort((a, b) => a.day_number - b.day_number || (rank[a.session] || 1) - (rank[b.session] || 1));
+    state.lastMeter = before.length ? before[before.length - 1] : null;
+  }
+  // The saved check may have loaded before the farm's setting did.
+  const ex = state.existing;
+  if (ex && $('waterAmount').value === '') {
+    const v = meter ? ex.water_meter : ex.water_litres;
+    if (v != null) $('waterAmount').value = v;
+  }
+  waterHint();
+}
+function waterHint() {
+  const h = $('waterAmountHint');
+  if (state.waterMode !== 'meter') { h.textContent = 'Count buckets or tank refills if there is no meter.'; return; }
+  const v = $('waterAmount').value;
+  const last = state.lastMeter;
+  if (!last) { h.textContent = 'The first reading. Litres show from the next one.'; return; }
+  const lastTxt = `Last reading ${Number(last.water_meter).toLocaleString('en-US')} on day ${last.day_number}`;
+  if (v === '') { h.textContent = `${lastTxt}.`; return; }
+  const used = Number(v) - Number(last.water_meter);
+  h.textContent = used >= 0
+    ? `${lastTxt}: ${used.toLocaleString('en-US', { maximumFractionDigits: 1 })} litres since.`
+    : `${lastTxt} — this is lower. Check the number.`;
+}
+$('waterAmount').addEventListener('input', waterHint);
 
 /* ---------- Weigh-in days (Ross) ------------------------------------------ */
 /* A reminder when Ross would weigh today (day-old, 7, 14, 21 days, weekly,
@@ -304,6 +355,9 @@ async function loadExistingCheck() {
   setSegment('water', data.water);
   setSegment('litter', data.litter);
   setSegment('health', data.health);
+  if (state.waterMode === 'meter' && data.water_meter != null) $('waterAmount').value = data.water_meter;
+  if (state.waterMode === 'litres' && data.water_litres != null) $('waterAmount').value = data.water_litres;
+  waterHint();
   $('saveBtn').textContent = 'Update today\'s check';
 }
 
@@ -332,6 +386,24 @@ $('checkForm').addEventListener('submit', async (e) => {
     notes: $('notes').value.trim() || null,
     recorded_by: session?.user?.id ?? null
   };
+
+  // Water amount (039), only when the farm records it — before 039 the
+  // columns are not there to send.
+  if (state.waterMode === 'meter' || state.waterMode === 'litres') {
+    const raw = $('waterAmount').value.trim();
+    const v = raw === '' ? null : Number(raw);
+    if (v != null && !(v >= 0)) {
+      btn.disabled = false; btn.textContent = 'Save today\'s check';
+      showAppError('The water figure should be a number, 0 or more.');
+      return;
+    }
+    if (state.waterMode === 'meter' && v != null && state.lastMeter && v < Number(state.lastMeter.water_meter)) {
+      btn.disabled = false; btn.textContent = 'Save today\'s check';
+      showAppError(`The meter reading is lower than the last one (${Number(state.lastMeter.water_meter).toLocaleString('en-US')} on day ${state.lastMeter.day_number}). Check the number — a meter only counts up.`);
+      return;
+    }
+    row[state.waterMode === 'meter' ? 'water_meter' : 'water_litres'] = v;
+  }
 
   // One row per cycle-day: a second save the same day updates rather than
   // duplicating, which is what the unique constraint expects.

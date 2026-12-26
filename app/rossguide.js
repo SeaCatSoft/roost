@@ -86,3 +86,97 @@ export function broodingScore(cvDayOld, cvDay7) {
   const diff = Math.round(cvDay7 - cvDayOld);
   return { diff, label: BROODING_SCORE[Math.min(Math.max(diff, 0), 5)] };
 }
+
+/* ---------- Water (039) ------------------------------------------------------
+   Ross: at 21°C birds drink 1.6–1.8 litres of water per kg of feed, and
+   about 6.5% more for each degree warmer. A change in water intake is often
+   the first sign of a health problem. */
+export const WATER_RATIO_21C = [1.6, 1.8];
+export function expectedWaterRatio(tempC) {
+  const t = Number.isFinite(Number(tempC)) && tempC !== null ? Number(tempC) : 21;
+  const k = 1 + 0.065 * Math.max(0, t - 21);
+  return [WATER_RATIO_21C[0] * k, WATER_RATIO_21C[1] * k];
+}
+
+/* The water picture from v_water_daily rows ({day_number, litres_per_day})
+   and the feed opened each day (Map day -> kg). Compares the latest day
+   with the three before it, and water with feed over the last 7 days that
+   have water. tempC: the average house temperature recorded, if any. */
+export function waterSummary(rows, feedKgByDay, birdsAlive, tempC) {
+  const days = rows.filter((r) => Number(r.litres_per_day) > 0)
+    .map((r) => ({ day: Number(r.day_number), litres: Number(r.litres_per_day) }))
+    .sort((a, b) => a.day - b.day);
+  if (!days.length) return null;
+  const last = days[days.length - 1];
+  const before = days.filter((d) => d.day < last.day && d.day >= last.day - 3);
+  const prevAvg = before.length ? before.reduce((n, d) => n + d.litres, 0) / before.length : null;
+  const change = prevAvg ? (last.litres - prevAvg) / prevAvg * 100 : null;
+
+  const week = days.filter((d) => d.day > last.day - 7);
+  const water = week.reduce((n, d) => n + d.litres, 0);
+  let feed = 0;
+  for (let d = last.day - 6; d <= last.day; d++) feed += feedKgByDay.get(d) || 0;
+  const ratio = feed > 0 && week.length >= 3 ? water / feed : null;
+  const expected = expectedWaterRatio(tempC);
+
+  const notes = [];
+  // Birds drink more every day as they grow, so a fall is the warning sign.
+  if (change != null && change <= -10) {
+    notes.push(`Water is down ${Math.round(-change)}% on the days before. Ross: a drop in water is often the first sign of trouble — check drinkers, the lines and the birds.`);
+  } else if (change != null && change >= 30) {
+    notes.push(`Water is up ${Math.round(change)}% on the days before — a hot day, or worth checking for a leak.`);
+  }
+  if (ratio != null && ratio < expected[0] * 0.85) {
+    notes.push(`${ratio.toFixed(1)} litres per kg of feed is low for the temperature (Ross: about ${expected[0].toFixed(1)}–${expected[1].toFixed(1)}). Check the birds can reach water easily.`);
+  } else if (ratio != null && ratio > expected[1] * 1.5) {
+    notes.push(`${ratio.toFixed(1)} litres per kg of feed is high (Ross: about ${expected[0].toFixed(1)}–${expected[1].toFixed(1)} at this temperature). Water may be going to waste — leaks or spillage wet the litter — or the birds are hot.`);
+  }
+  return {
+    lastDay: last.day, litres: last.litres, prevAvg, change, ratio, expected,
+    per1000: birdsAlive ? last.litres / birdsAlive * 1000 : null,
+    days, notes
+  };
+}
+
+/* ---------- Withdrawal (039) ------------------------------------------------- */
+export const TREATMENT_KINDS = { vaccine: 'Vaccine', medication: 'Medication', vitamin: 'Vitamins', other: 'Other' };
+export const ROUTES = { water: 'In the water', feed: 'In the feed', injection: 'Injection', spray: 'Spray', eye_drop: 'Eye drop', other: 'Other' };
+
+/* ---------- The catch (039) ---------------------------------------------------
+   Ross: 23 hours of light for at least 3 days before catching; feed off 8–12
+   hours before processing (counting the catch and the journey); water on
+   until catching starts; feeders raised, heaters off, lights dimmed or blue
+   during the catch. Returns the steps with the date each one is due, given
+   the sale date (YYYY-MM-DD) and, if set, when catching starts. For a
+   contract flock the plant processes after a journey, so the feed-off
+   window allows about 2 hours for it. */
+export function catchPlan(saleOn, catchAt, isContract) {
+  const day = (n) => { const d = new Date(`${saleOn}T12:00:00`); d.setDate(d.getDate() + n); return d; };
+  const iso = (d) => { const p = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+  const clock = (d) => d.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  const steps = [
+    { on: iso(day(-7)), key: 'withdrawal', title: 'Check every treatment is clear by sale day',
+      text: 'No bird can be sold until each medicine\'s withdrawal period has passed. Roost checks the treatments logged below.' },
+    { on: iso(day(-3)), key: 'light', title: 'Lights on 23 hours a day until the catch',
+      text: 'Ross: at least 3 days of 23 hours\' light before catching, so the birds keep eating steadily. If the house has lights.' },
+    { on: iso(day(-3)), key: 'weigh', title: 'Weigh for the final weight',
+      text: 'A sample 2–3 days out tells you, and the buyer, what to expect on the day.', href: 'weights.html' },
+    { on: iso(day(-2)), key: 'prepare', title: 'Book the catch and get ready',
+      text: (isContract ? 'Confirm the pickup time and the number of crates with the buyer. ' : 'Confirm the processing time and crates. ') +
+        'Replace wet litter by the doors and clear the way out. Don\'t change the feeding or lights from here on — it upsets the birds\' eating.' }
+  ];
+  let feed = 'Take the feed away 8–12 hours before the birds are processed, counting the catching and any journey. Leave the water on.';
+  if (catchAt) {
+    const c = new Date(catchAt);
+    const lead = isContract ? 2 : 0;     // hours from catching to processing
+    const from = new Date(c.getTime() - (12 - lead) * 3600e3);
+    const to = new Date(c.getTime() - (8 - lead) * 3600e3);
+    feed = `Take the feed away between ${clock(from)} and ${clock(to)}` +
+      (isContract ? ' (allowing about 2 hours from pickup to the plant). ' : '. ') +
+      'Leave the water on until catching starts, then lift the drinkers.';
+  }
+  steps.push({ on: catchAt ? iso(new Date(new Date(catchAt).getTime() - 10 * 3600e3)) : iso(day(-1)), key: 'feed', title: 'Feed off', text: feed });
+  steps.push({ on: catchAt ? iso(new Date(catchAt)) : saleOn, key: 'catch', title: isContract ? 'Pickup' : 'Catch',
+    text: 'Raise the feeders out of the way, heaters off, keep air moving. Dim the lights or use a blue light so the birds stay calm, and catch gently.' });
+  return steps;
+}

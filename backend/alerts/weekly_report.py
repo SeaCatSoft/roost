@@ -190,6 +190,26 @@ def gather(db, farm, start, end):
             "sample": sample, "fcr": fcr, "bags_week": bags_week, "target_g": target_g,
         }
 
+        # ---- Health (039): treatments given this week, any not clear by the
+        # sale day, and water this week against the week before. Skipped
+        # quietly before 039.
+        try:
+            treat = db.get("v_treatments", select="product,kind,started_on,clear_on,sale_on,clashes_with_sale",
+                           cycle_id=f"eq.{cycle['id']}")
+            water = db.get("v_water_daily", select="day_number,litres_per_day",
+                           cycle_id=f"eq.{cycle['id']}", day_number=f"lte.{d1}")
+        except SystemExit:
+            treat, water = None, None
+        if treat is not None:
+            wk = [float(w["litres_per_day"]) for w in water if d0 <= int(w["day_number"]) <= d1]
+            pw = [float(w["litres_per_day"]) for w in water if d0 - 7 <= int(w["day_number"]) < d0]
+            r["health"] = {
+                "given": [t for t in treat if start.isoformat() <= t["started_on"] <= end.isoformat()],
+                "clash": [t for t in treat if t["clashes_with_sale"]],
+                "water_avg": sum(wk) / len(wk) if wk else None,
+                "water_prev": sum(pw) / len(pw) if pw else None,
+            }
+
     # ---- Feed store
     # One row per ration, or per pen per ration once each pen has its own
     # store (031). Bags used this week are counted for the whole farm and
@@ -324,6 +344,25 @@ def sections(r):
         rows.append(("Bags opened this week", num(f["bags_week"])))
         note = None if f["sample"] else "No birds weighed yet this cycle, so there is no weight or feed conversion."
         out.append(("flock", "The flock", rows, note))
+
+    h = r.get("health")
+    if h and (h["given"] or h["clash"] or h["water_avg"]):
+        rows = []
+        for t in h["given"]:
+            rows.append((f"{t['product']}", f"given from {fmt_day(date.fromisoformat(t['started_on']))}, "
+                         f"clear {fmt_day(date.fromisoformat(t['clear_on']))}"))
+        for t in h["clash"]:
+            rows.append((f"{t['product']}  ▲", f"not clear until {fmt_day(date.fromisoformat(t['clear_on']))}, "
+                         f"after the sale day ({fmt_day(date.fromisoformat(t['sale_on']))})"))
+        if h["water_avg"]:
+            v = f"{num(h['water_avg'])} litres a day"
+            if h["water_prev"]:
+                ch = (h["water_avg"] / h["water_prev"] - 1) * 100
+                v += f" ({'+' if ch >= 0 else '−'}{abs(ch):.0f}% on the week before)"
+            rows.append(("Water", v))
+        note = ("A bird can't be sold for meat until every withdrawal period has passed — move the sale "
+                "or check the label with your vet.") if h["clash"] else None
+        out.append(("health", "Health", rows, note))
 
     feed_rows = []
     for a in r["feed"]:
@@ -540,7 +579,8 @@ def chart_money(r):
             f'&nbsp;&nbsp;&nbsp;{_chip(CRITICAL)}Overdue {money(m["overdue"], 2)}</p>')
 
 
-CHARTS = {"week": chart_week, "cycle": chart_cycle, "flock": chart_flock, "feed": chart_feed, "money": chart_money}
+CHARTS = {"week": chart_week, "cycle": chart_cycle, "flock": chart_flock, "feed": chart_feed, "money": chart_money,
+          "health": lambda r: ""}
 
 
 def _tile(label, value, sub=""):

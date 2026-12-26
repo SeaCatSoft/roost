@@ -42,7 +42,8 @@ const state = {
   bags: new Map(),    // day -> [{ id, phase }] feed bags already recorded, oldest first
   bedOn: false,       // the bedding store exists (035)
   uses: new Map(),    // day -> [{ id, bags, kind }] bedding laid
-  sheet: null         // the day open in full, and its edits
+  sheet: null,        // the day open in full, and its edits
+  waterMode: 'off'    // the farm records water: 'meter' or 'litres' (039)
 };
 
 const SESSION_NAME = { DAY: 'Whole day', AM: 'Morning', PM: 'Afternoon' };
@@ -80,6 +81,12 @@ async function boot() {
   state.lastDay = Math.max(1, Math.min(elapsed, state.cycle.target_sale_age));
 
   state.readOnly = !canEdit(await myRole());
+  // Water amounts (039) go on the day sheet when the farm records them.
+  const fc = await db.from('cycles').select('farm_id').eq('id', state.cycle.id).maybeSingle();
+  if (fc.data) {
+    const f = await db.from('farms').select('*').eq('id', fc.data.farm_id).maybeSingle();
+    state.waterMode = (f.data && f.data.water_tracking) || 'off';
+  }
   pinHeadings();
   await load();
 
@@ -546,6 +553,10 @@ function fillSession() {
   setSheetSegment('sHealth', row?.health ?? '');
   $('sTemp').value = row?.house_temp_c ?? '';
   $('sNotes').value = row?.notes ?? '';
+  const meter = state.waterMode === 'meter';
+  $('sWaterAmountField').hidden = !(meter || state.waterMode === 'litres');
+  $('sWaterAmountLabel').textContent = meter ? 'Water meter reading' : 'Water used (litres)';
+  $('sWaterAmount').value = (meter ? row?.water_meter : row?.water_litres) ?? '';
 }
 
 function setSheetSegment(id, value) {
@@ -624,13 +635,16 @@ $('sSaveBtn').addEventListener('click', async () => {
   }
   if (!(newBed >= 0) || (newBed * 2) % 1) { showSheetError('Bedding goes in whole or half bags.'); return; }
   if (tempRaw !== '' && !Number.isFinite(Number(tempRaw))) { showSheetError('The temperature should be a number, in °C.'); return; }
+  const waterOn = state.waterMode === 'meter' || state.waterMode === 'litres';
+  const waterRaw = waterOn ? $('sWaterAmount').value.trim() : '';
+  if (waterRaw !== '' && !(Number(waterRaw) >= 0)) { showSheetError('The water figure should be a number, 0 or more.'); return; }
 
   const btn = $('sSaveBtn');
   btn.disabled = true;
   btn.textContent = 'Saving…';
 
   const { data: { session } } = await db.auth.getSession();
-  const { error } = await db.from('daily_checks').upsert({
+  const check = {
     cycle_id: state.cycle.id,
     day_number: s.day,
     session: s.session,
@@ -643,7 +657,9 @@ $('sSaveBtn').addEventListener('click', async () => {
     house_temp_c: tempRaw === '' ? null : Number(tempRaw),
     notes: $('sNotes').value.trim() || null,
     recorded_by: session?.user?.id ?? null
-  }, { onConflict: 'cycle_id,day_number,session' });
+  };
+  if (waterOn) check[state.waterMode === 'meter' ? 'water_meter' : 'water_litres'] = waterRaw === '' ? null : Number(waterRaw);
+  const { error } = await db.from('daily_checks').upsert(check, { onConflict: 'cycle_id,day_number,session' });
 
   if (error) {
     btn.disabled = false;

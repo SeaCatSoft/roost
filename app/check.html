@@ -218,6 +218,13 @@
         </div>
       </div>
 
+      <!-- Water amount (039): shown when the farm records water -->
+      <div class="field" id="waterAmountField" hidden>
+        <label for="waterAmount" id="waterAmountLabel">Water meter reading</label>
+        <input id="waterAmount" type="number" inputmode="decimal" min="0" step="0.1" placeholder="Optional">
+        <span class="field__hint" id="waterAmountHint"></span>
+      </div>
+
       <div class="field">
         <label>Litter</label>
         <div class="segment" data-segment="litter">

@@ -35,6 +35,7 @@ const ICON = {
   start: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>',
   pens: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><path d="M17 14.5v4M15 16.5h4"/></svg>',
   planning: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 3v3M16 3v3"/><path d="M8.5 14.5l2 2 4-4.5"/></svg>',
+  health: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2Z"/><path d="M12 10.5v5M9.5 13h5"/></svg>',
   settle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/></svg>'
 };
 
@@ -45,6 +46,7 @@ const SCREENS = {
   flock:       { href: './?flock=1',       label: 'The flock' },
   check:       { href: 'check.html',       label: 'Daily check' },
   weights:     { href: 'weights.html',     label: 'Weights' },
+  health:      { href: 'health.html',      label: 'Health' },
   backfill:    { href: 'backfill.html',    label: 'Backfill' },
   log:         { href: 'log.html',         label: 'Check log' },
   feed:        { href: 'feed.html',        label: 'Feed' },
@@ -68,7 +70,7 @@ const SCREENS = {
 };
 
 const GROUPS = [
-  { key: 'today',  title: 'Today',  items: ['check', 'weights', 'backfill', 'log'] },
+  { key: 'today',  title: 'Today',  items: ['check', 'weights', 'health', 'backfill', 'log'] },
   { key: 'flock',  title: 'Flock',  items: ['flock', 'feed', 'planning', 'processing', 'settle', 'history', 'start'] },
   { key: 'stores', title: 'Stores', items: ['feedstore', 'bedding', 'weather'] },
   { key: 'money',  title: 'Money',  items: ['expenses', 'assumptions', 'orders', 'stock', 'invoices', 'customers', 'followups'] },

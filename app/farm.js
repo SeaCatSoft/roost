@@ -20,6 +20,7 @@ import {
 } from './db.js';
 import { loadFeedAlerts, renderFeedAlerts } from './feedalerts.js';
 import { showWeatherBanner } from './weatherbanner.js';
+import { showHealthBanner } from './healthbanner.js';
 import { renderHomeTiles } from './hometiles.js';
 
 const screens = {
@@ -84,6 +85,7 @@ async function boot() {
   renderForecastOptIn();
   loadFeedAlerts(state.farm.id).then((rows) => renderFeedAlerts($('feedAlerts'), rows));
   showWeatherBanner(state.farm.id, $('feedAlerts'));   // today's weather warning, if any (037)
+  showHealthBanner(state.farm.id, $('feedAlerts'));    // withdrawal, catch countdown, water (039)
 
   // Pens first (030): they decide which flock the panels below describe.
   // null means 030 has not been run, and the page behaves as it always did.

@@ -16,6 +16,9 @@ import {
   loadPens, selectedPenId, selectPen, contractPriceText
 } from './db.js';
 import { createContractForm } from './contractform.js';
+import { loadPenFacts } from './penfacts.js';
+import { densityCheck, REST_DAYS } from './rossguide.js';
+import { breedWeightAt } from './growth.js';
 
 const screens = { setup: $('setupScreen'), auth: $('authScreen'), app: $('appScreen') };
 const show = (n) => Object.entries(screens).forEach(([k, el]) => { el.hidden = k !== n; });
@@ -297,8 +300,67 @@ async function prepareForm() {
 
   await prepareContract();
   await prepareFeed();
+  await prepareRoss();
   updateCreateButton();
 }
+
+/* ---------- Ross: rest and density (Batch 3) ----------------------------------- */
+/* A warning when the pen has rested less than Ross's 10–14 days since the
+   last flock left, and the stocking density the new flock will reach at its
+   sale weight — the last cycle's target, or the breed curve — as the birds
+   and sale age are typed. */
+async function prepareRoss() {
+  state.penFact = null;
+  state.targetKg = null;
+  if (state.pen) {
+    const facts = await loadPenFacts([state.pen.cycle_id ? { ...state.pen, cycle_id: null } : state.pen]);
+    state.penFact = facts.get(state.pen.house_id) || null;
+  }
+  const { data: last } = await db.from('cycles').select('id').eq('farm_id', state.farmId)
+    .order('placed_on', { ascending: false }).limit(1);
+  if (last && last.length) {
+    const { data: a } = await db.from('cycle_assumptions').select('live_weight_lb').eq('cycle_id', last[0].id).maybeSingle();
+    if (a && Number(a.live_weight_lb) > 0) state.targetKg = Number(a.live_weight_lb) * 0.45359237;
+  }
+  renderRest();
+  renderDensity();
+}
+
+function renderRest() {
+  const box = $('restWarn');
+  const f = state.penFact;
+  // A flock still in the pen is being replaced today: no rest at all.
+  const rest = state.current ? 0 : (f && f.lastOutOn ? f.restDays : null);
+  box.hidden = rest == null || rest >= REST_DAYS[0];
+  if (box.hidden) return;
+  const name = state.pens && state.pens.length > 1 ? state.pen.name : 'The pen';
+  box.lastElementChild.textContent = state.current
+    ? `${name} still has ${state.current.label} in it. Ross: leave ${REST_DAYS[0]}–${REST_DAYS[1]} days empty between flocks to clean and break the disease cycle.`
+    : `${name} has rested ${rest} day${rest === 1 ? '' : 's'} since ${f.lastLabel} left. Ross: ${REST_DAYS[0]}–${REST_DAYS[1]} days between flocks, to clean and break the disease cycle. You can still start it.`;
+}
+
+function renderDensity() {
+  const hint = $('densityHint');
+  const area = state.penFact && state.penFact.area;
+  const birds = Number($('birdsInput').value);
+  const age = Number($('ageInput').value);
+  hint.className = 'field__hint';
+  if (!(area > 0)) {
+    hint.textContent = state.pen ? 'Set the pen\'s floor area on Pens to see how crowded it will get.' : '';
+    return;
+  }
+  if (!(birds > 0 && age > 0)) { hint.textContent = ''; return; }
+  const kg = state.targetKg || breedWeightAt(age) / 1000;
+  const kgM2 = birds * 0.96 * kg / area;        // allowing ~4% losses
+  const placed = $('placedInput').value || today();
+  const d = new Date(`${placed}T12:00:00`); d.setDate(d.getDate() + age - 1);
+  const p = (x) => String(x).padStart(2, '0');
+  const chk = densityCheck(kgM2, `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`);
+  hint.textContent = `${(birds / area).toFixed(1)} birds per m². At ${kg.toFixed(2)} kg each` +
+    `${state.targetKg ? '' : ' (Ross standard)'}, about ${kgM2.toFixed(1)} kg/m² at sale. ${chk.text}`;
+  if (chk.level !== 'good') hint.className = 'field__hint pen-facts__warn';
+}
+['birdsInput', 'ageInput', 'placedInput'].forEach((id) => $(id).addEventListener('input', () => { if (state.penFact !== undefined) renderDensity(); }));
 
 /* ---------- Feed ------------------------------------------------------------ */
 /* One card per brand on the farm's list, and one for several brands. Hidden

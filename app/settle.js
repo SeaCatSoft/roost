@@ -384,7 +384,11 @@ function renderPickups() {
        <span style="font-size:.8125rem;color:var(--ink-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
        <span class="age-row__val tnum">${num(p.live_weight_lb)} lb</span>`;
     // Notes are typed by people: text, never markup.
+    // The plant's report (040): dead on arrival and condemned, when known.
+    const hasReport = 'birds_doa' in p;
+    const lost = hasReport ? Number(p.birds_doa || 0) + Number(p.birds_condemned || 0) : 0;
     el.children[1].textContent = `${num(p.birds)} birds · ${num(Number(p.live_weight_lb) / p.birds, 2)} lb each` +
+      (lost ? ` · plant: ${num(p.birds_doa)} DOA, ${num(p.birds_condemned)} condemned` : '') +
       (p.notes ? ` · ${p.notes}` : '');
     if (canRemove) el.appendChild(twoTap('Remove', 'Remove pickup?', async () => {
       const { error } = await db.from('contract_pickups').delete().eq('id', p.id);
@@ -392,7 +396,49 @@ function renderPickups() {
       await boot();
     }, 'chip-btn chip-btn--danger'));
     wrap.appendChild(el);
+    if (hasReport && !state.readOnly) wrap.appendChild(plantReport(p));
   });
+}
+
+/* The plant's report on a pickup (040), which usually comes a day or two
+   later: birds dead on arrival and condemned. Ross counts both among a
+   flock's results (they show on Batches); the payout is unchanged. */
+function plantReport(p) {
+  const box = document.createElement('details');
+  box.className = 'plant-report';
+  const sum = document.createElement('summary');
+  sum.textContent = Number(p.birds_doa || 0) + Number(p.birds_condemned || 0)
+    ? 'Change the plant report' : 'Add the plant report';
+  box.appendChild(sum);
+  const body = document.createElement('div');
+  body.className = 'plant-report__body';
+  const field = (label, value) => {
+    const l = document.createElement('label');
+    l.className = 'setting';
+    l.innerHTML = '<span class="setting__label"></span><span class="setting__input"><input type="number" inputmode="numeric" min="0" step="1"></span>';
+    l.firstChild.textContent = label;
+    l.querySelector('input').value = value || 0;
+    body.appendChild(l);
+    return l.querySelector('input');
+  };
+  const doa = field('Dead on arrival', p.birds_doa);
+  const con = field('Condemned at the plant', p.birds_condemned);
+  const save = document.createElement('button');
+  save.type = 'button'; save.className = 'chip-btn'; save.setAttribute('data-press', '');
+  save.textContent = 'Save';
+  save.addEventListener('click', async () => {
+    showError(null); showOk(null);
+    const a = Number(doa.value || 0), b = Number(con.value || 0);
+    if (![a, b].every((n) => Number.isInteger(n) && n >= 0)) { showError('The plant counts are whole numbers, 0 or more.'); return; }
+    if (a + b > p.birds) { showError(`That is more than the ${num(p.birds)} birds on this pickup.`); return; }
+    const { error } = await db.from('contract_pickups').update({ birds_doa: a, birds_condemned: b }).eq('id', p.id);
+    if (error) { showError(error.message); return; }
+    showOk(`Plant report saved: ${num(a)} dead on arrival, ${num(b)} condemned.`);
+    await boot();
+  });
+  body.appendChild(save);
+  box.appendChild(body);
+  return box;
 }
 
 /* ---------- The invoice ---------------------------------------------------------- */

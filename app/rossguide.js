@@ -180,3 +180,47 @@ export function catchPlan(saleOn, catchAt, isContract) {
     text: 'Raise the feeders out of the way, heaters off, keep air moving. Dim the lights or use a blue light so the birds stay calm, and catch gently.' });
   return steps;
 }
+
+/* ---------- Stocking density (Batch 3) ----------------------------------------
+   Ross, Stocking Density in Hot Climates: in open-sided houses with poor
+   environmental control, at most 20–25 kg of bird per m² at processing, and
+   16–18 kg/m² at the hottest times of the year; with no environmental
+   control, birds are not recommended above 3 kg live. Roost's coops are
+   taken as open-sided with no cooling (as the weather warning assumes).
+   Hottest months in Barbados: June to October. */
+export const DENSITY = { ok: 20, max: 25, hot: 18 };
+export const HOT_MONTHS = [5, 6, 7, 8, 9];            // Jun–Oct, as Date.getMonth()
+export function densityCheck(kgPerM2, saleIso) {
+  if (kgPerM2 == null || !Number.isFinite(kgPerM2)) return null;
+  const hot = saleIso ? HOT_MONTHS.includes(new Date(`${saleIso}T12:00:00`).getMonth()) : false;
+  if (kgPerM2 > DENSITY.max) {
+    return { level: 'bad', text: `Over Ross's ${DENSITY.ok}–${DENSITY.max} kg/m² for open-sided houses in a hot climate. Fewer birds, or sell some earlier.` };
+  }
+  if (hot && kgPerM2 > DENSITY.hot) {
+    return { level: 'bad', text: `The sale falls in the hottest months, when Ross advises 16–${DENSITY.hot} kg/m² in open-sided houses.` };
+  }
+  if (kgPerM2 > DENSITY.ok) {
+    return { level: 'warn', text: `At the top of Ross's ${DENSITY.ok}–${DENSITY.max} kg/m² for open-sided houses — watch them closely in hot weather.` };
+  }
+  return { level: 'good', text: `Within Ross's ${DENSITY.ok}–${DENSITY.max} kg/m² for open-sided houses in a hot climate.` };
+}
+
+/* ---------- Rest between flocks ------------------------------------------------
+   Ross: "a good rule for broilers is to leave 10–14 days of downtime before
+   placing the next flock" — the time between the last birds leaving and the
+   next chicks arriving. */
+export const REST_DAYS = [10, 14];
+
+/* ---------- Flock results --------------------------------------------------------
+   Ross, Appendix 4. PEF = livability % × live weight kg ÷ (age days × FCR)
+   × 100 — higher is better, and best compared at similar ages. Adjusted FCR
+   = FCR + (target kg − actual kg) ÷ 4.5, to compare flocks at one weight;
+   Ross warns that adjusting by more than about 0.227 kg distorts it. */
+export function pef(livabilityPct, liveKg, ageDays, fcr) {
+  if (!(livabilityPct > 0 && liveKg > 0 && ageDays > 0 && fcr > 0)) return null;
+  return (livabilityPct * liveKg) / (ageDays * fcr) * 100;
+}
+export function adjustedFcr(fcr, actualKg, targetKg) {
+  if (!(fcr > 0 && actualKg > 0 && targetKg > 0)) return null;
+  return { value: fcr + (targetKg - actualKg) / 4.5, stretched: Math.abs(targetKg - actualKg) > 0.227 };
+}

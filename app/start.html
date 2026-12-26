@@ -106,6 +106,12 @@
         <p class="caption">Feed curve, prices and assumptions carry over from your last cycle. You can change them later.</p>
       </div>
 
+      <!-- Ross: rest between flocks (Batch 3) -->
+      <div id="restWarn" class="banner banner--warn" hidden style="margin-bottom:1rem">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 8.5v5M12 17h.01"/><circle cx="12" cy="12" r="9.5"/></svg>
+        <div></div>
+      </div>
+
       <div class="panel">
         <div class="field">
           <label for="labelInput">Name</label>
@@ -115,6 +121,7 @@
         <div class="field">
           <label for="birdsInput">Birds placed</label>
           <input id="birdsInput" type="number" inputmode="numeric" min="1" step="1" value="1500" required>
+          <span class="field__hint" id="densityHint"></span>
         </div>
 
         <div class="field">

@@ -10,7 +10,8 @@
    cost, result). Money stays modelled until processing runs are entered.
    ========================================================================== */
 
-import { db, isConfigured, $, banner } from './db.js';
+import { db, isConfigured, $, banner, daysBetween } from './db.js';
+import { pef, adjustedFcr } from './rossguide.js';
 
 const screens = { setup: $('setupScreen'), auth: $('authScreen'), app: $('appScreen') };
 const show = (n) => Object.entries(screens).forEach(([k, el]) => { el.hidden = k !== n; });
@@ -18,7 +19,7 @@ const showError = (m) => banner($('appError'), $('appErrorText'), m);
 
 if (!isConfigured) { show('setup'); throw new Error('Supabase is not configured'); }
 
-const state = { cycles: [], totals: null, metric: 'profit', pending: null };
+const state = { cycles: [], totals: null, metric: 'profit', pending: null, ross: new Map(), refKg: null };
 
 const num = (n, d = 0) =>
   Number(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -55,10 +56,71 @@ async function boot() {
 
   state.cycles = cyclesRes.data || [];
   state.totals = totalsRes.data || null;
+  await loadRoss();
 
   renderTotals();
   renderCompare();
   renderList();
+}
+
+/* ---------- Ross's flock results (Batch 3) ----------------------------------- */
+/* For each flock: the live weight and age at sale (from processing runs and
+   pickups, or the last weighing), FCR on the sale weights once the flock is
+   closed, livability, PEF, FCR adjusted to one weight so flocks compare
+   fairly, and birds lost at processing (dead on arrival, condemned). */
+const KG_PER_LB = 0.45359237;
+async function loadRoss() {
+  state.ross = new Map();
+  const ids = state.cycles.map((c) => c.cycle_id);
+  if (!ids.length) return;
+  let [runs, picks, assume] = await Promise.all([
+    db.from('processing_runs').select('cycle_id, processed_on, birds_processed, birds_condemned, live_weight_lb').in('cycle_id', ids),
+    db.from('contract_pickups').select('cycle_id, picked_up_on, birds, live_weight_lb, birds_doa, birds_condemned').in('cycle_id', ids),
+    db.from('cycle_assumptions').select('cycle_id, live_weight_lb').in('cycle_id', ids)
+  ]);
+  // Before 040 the pickups have no plant counts; before 034 there are none.
+  if (picks.error) picks = await db.from('contract_pickups').select('cycle_id, picked_up_on, birds, live_weight_lb').in('cycle_id', ids);
+  const outs = [
+    ...(runs.data || []).map((r) => ({ cycle_id: r.cycle_id, on: r.processed_on, birds: Number(r.birds_processed),
+      lb: r.live_weight_lb == null ? null : Number(r.live_weight_lb), lost: Number(r.birds_condemned || 0) })),
+    ...((picks.error ? [] : picks.data) || []).map((r) => ({ cycle_id: r.cycle_id, on: r.picked_up_on, birds: Number(r.birds),
+      lb: Number(r.live_weight_lb), lost: Number(r.birds_doa || 0) + Number(r.birds_condemned || 0) }))
+  ];
+  const target = new Map((assume.data || []).map((a) => [a.cycle_id, Number(a.live_weight_lb) * KG_PER_LB]));
+  // One weight for every flock's adjusted FCR: the newest flock's target.
+  state.refKg = target.get(state.cycles[0].cycle_id) || null;
+
+  state.cycles.forEach((c) => {
+    const mine = outs.filter((o) => o.cycle_id === c.cycle_id);
+    const r = {};
+    const weighed = mine.filter((o) => o.lb > 0 && o.birds > 0);
+    const wBirds = weighed.reduce((n, o) => n + o.birds, 0);
+    if (wBirds) {
+      r.liveKg = weighed.reduce((n, o) => n + o.lb, 0) * KG_PER_LB / wBirds;
+      // Age in days: Ross counts the day the chicks arrive as 0.
+      r.ageDays = weighed.reduce((n, o) => n + o.birds * daysBetween(c.placed_on, o.on), 0) / wBirds;
+      r.fromSale = true;
+      // FCR on what left the farm, once the flock is done and every bag is in.
+      const outKg = weighed.reduce((n, o) => n + o.lb, 0) * KG_PER_LB;
+      if (!c.is_open && wBirds === mine.reduce((n, o) => n + o.birds, 0) && Number(c.feed_kg_actual) > 0) {
+        r.fcr = Number(c.feed_kg_actual) / outKg;
+        r.fcrFromSale = r.fcr;
+      }
+    } else if (c.last_weight_g) {
+      r.liveKg = Number(c.last_weight_g) / 1000;
+      r.ageDays = Math.max(1, Number(c.last_weight_day) - 1);
+    }
+    if (r.fcr == null && c.fcr_actual != null) r.fcr = Number(c.fcr_actual);
+    r.livability = c.mortality_actual == null ? null : (1 - Number(c.mortality_actual)) * 100;
+    // PEF and adjusted FCR describe a finished flock (Ross: compare at
+    // processing age), so a running one waits.
+    r.pef = c.is_open ? null : pef(r.livability, r.liveKg, r.ageDays, r.fcr);
+    r.adj = c.is_open || !state.refKg ? null : adjustedFcr(r.fcr, r.liveKg, state.refKg);
+    const birdsOut = mine.reduce((n, o) => n + o.birds, 0);
+    const lost = mine.reduce((n, o) => n + o.lost, 0);
+    r.plantLost = birdsOut ? { n: lost, pct: lost / birdsOut * 100 } : null;
+    state.ross.set(c.cycle_id, r);
+  });
 }
 
 /* ---------- Totals -------------------------------------------------------- */
@@ -97,7 +159,10 @@ document.querySelectorAll('[data-segment="metric"] button').forEach((btn) => {
 
 function metricFor(c) {
   if (state.metric === 'profit') return Number(c.modelled_profit ?? 0);
+  if (state.metric === 'pef') { const r = state.ross.get(c.cycle_id); return r && r.pef != null ? r.pef : null; }
   if (state.metric === 'mortality') return c.mortality_actual == null ? null : Number(c.mortality_actual) * 100;
+  const r = state.ross.get(c.cycle_id);
+  if (r && r.fcrFromSale != null) return r.fcrFromSale;
   return c.fcr_actual == null ? null : Number(c.fcr_actual);
 }
 
@@ -105,6 +170,7 @@ function labelFor(v) {
   if (v === null) return '—';
   if (state.metric === 'profit') return money(v);
   if (state.metric === 'mortality') return `${num(v, 1)}%`;
+  if (state.metric === 'pef') return num(v);
   return num(v, 2);
 }
 
@@ -134,7 +200,8 @@ function renderCompare() {
     const bad = v !== null && (
       (state.metric === 'profit' && v < 0) ||
       (state.metric === 'mortality' && v > 5) ||
-      (state.metric === 'fcr' && v > 1.65)
+      (state.metric === 'fcr' && v > 1.65) ||
+      (state.metric === 'pef' && v < 300)
     );
 
     const row = document.createElement('div');
@@ -163,7 +230,9 @@ function renderList() {
     const card = document.createElement('article');
     card.className = 'batch' + (c.is_open ? ' batch--open' : '');
 
-    const fcr = c.fcr_actual == null ? '—' : num(c.fcr_actual, 2);
+    const rr = state.ross.get(c.cycle_id) || {};
+    // A finished flock's FCR on what it weighed at sale, when that is known.
+    const fcr = rr.fcrFromSale != null ? num(rr.fcrFromSale, 2) : c.fcr_actual == null ? '—' : num(c.fcr_actual, 2);
     const mort = c.mortality_actual == null ? '—' : `${num(c.mortality_actual * 100, 1)}%`;
     const profit = Number(c.modelled_profit ?? 0);
 
@@ -185,7 +254,9 @@ function renderList() {
          <div><span class="metric__k">Feed</span><span class="batch__v tnum">${c.bags_opened ? num(c.bags_opened) + ' bags' : '—'}</span></div>
          <div><span class="metric__k">Result</span><span class="batch__v tnum" style="color:${profit < 0 ? 'var(--warn)' : 'var(--accent)'}">${money(profit)}</span></div>
        </div>
+       <div class="batch__grid batch__grid--ross"></div>
        <div class="batch__foot caption">${num(c.days_recorded)} of ${num(c.target_sale_age)} days recorded</div>`;
+    fillRoss(card.querySelector('.batch__grid--ross'), c);
 
     wrap.appendChild(card);
   });
@@ -193,6 +264,30 @@ function renderList() {
   wrap.querySelectorAll('[data-delete]').forEach((btn) => {
     btn.addEventListener('click', () => openSheet(Number(btn.getAttribute('data-delete'))));
   });
+}
+
+/* Ross's measures on a batch card: PEF, adjusted FCR, sale weight and age,
+   and losses at processing. Only what can be worked out is shown. */
+function fillRoss(grid, c) {
+  const r = state.ross.get(c.cycle_id) || {};
+  const cell = (k, v, title) => {
+    const d = document.createElement('div');
+    d.innerHTML = '<span class="metric__k"></span><span class="batch__v tnum"></span>';
+    d.firstChild.textContent = k; d.lastChild.textContent = v;
+    if (title) d.title = title;
+    grid.appendChild(d);
+  };
+  cell('PEF', r.pef != null ? num(r.pef) : c.is_open ? 'at the end' : '—',
+    'Ross Production Efficiency Factor: livability × weight ÷ (age × FCR) × 100. Higher is better; compare flocks sold at similar ages.');
+  const ref = state.refKg ? `${num(state.refKg, 2)} kg` : '';
+  cell(ref ? `FCR at ${ref}` : 'Adjusted FCR', r.adj ? `${num(r.adj.value, 2)}${r.adj.stretched ? '*' : ''}` : c.is_open ? 'at the end' : '—',
+    'FCR adjusted to one weight (Ross: + the difference ÷ 4.5 kg), so flocks sold at different weights compare fairly.' +
+    (r.adj && r.adj.stretched ? ' * More than 0.23 kg from the weight — Ross says the comparison gets less reliable.' : ''));
+  cell(r.fromSale ? 'Sale weight' : 'Last weight', r.liveKg ? `${num(r.liveKg, 2)} kg` : '—',
+    r.ageDays ? `At about ${num(r.ageDays)} days of age.` : '');
+  cell('Lost at plant', r.plantLost ? `${num(r.plantLost.n)} (${num(r.plantLost.pct, 1)}%)` : '—',
+    'Dead on arrival and condemned, from processing runs and the plant\'s reports on pickups.');
+  if (!grid.children.length) grid.remove();
 }
 
 /* ---------- Delete -------------------------------------------------------- */

@@ -1008,3 +1008,14 @@ button.pen-row:hover { background: color-mix(in srgb, var(--ink) 5%, transparent
 .check-row__val.is-good::before { content: "✓ "; color: var(--accent); }
 .check-row__val.is-bad { color: var(--warn); }
 .check-row__val.is-bad::before { content: "▲ "; }
+
+/* ---------- Pen density and rest (Batch 3) ---------- */
+.pen-facts { margin-top: .5rem; }
+/* The warning carries its mark and words, never colour alone. */
+.pen-facts__warn { color: var(--warn); }
+.pen-facts__warn::before { content: "▲ "; }
+.batch__grid--ross { margin-top: .75rem; padding-top: .75rem; border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); }
+.plant-report { margin: 0 0 .5rem; font-size: .8125rem; }
+.plant-report summary { cursor: pointer; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; padding: .15rem 0; }
+.plant-report__body { display: grid; gap: .5rem; padding: .5rem 0; }
+.plant-report__body .chip-btn { justify-self: start; }

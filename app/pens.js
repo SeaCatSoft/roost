@@ -19,6 +19,8 @@ import {
   db, isConfigured, $, today, daysBetween, banner, myRole, loadPens, selectPen, contractPriceText
 } from './db.js';
 import { createContractForm } from './contractform.js';
+import { loadPenFacts } from './penfacts.js';
+import { densityCheck, REST_DAYS } from './rossguide.js';
 
 const screens = { setup: $('setupScreen'), auth: $('authScreen'), app: $('appScreen') };
 const show = (n) => Object.entries(screens).forEach(([k, el]) => { el.hidden = k !== n; });
@@ -27,7 +29,7 @@ const showOk = (m) => banner($('appOk'), $('appOkText'), m);
 
 if (!isConfigured) { show('setup'); throw new Error('Supabase is not configured'); }
 
-const state = { farm: null, isOwner: false, pens: [], customers: [], editing: null };
+const state = { farm: null, isOwner: false, pens: [], customers: [], editing: null, facts: new Map() };
 
 const num = (n) => Number(n ?? 0).toLocaleString('en-US');
 
@@ -58,6 +60,7 @@ async function boot() {
 
   state.pens = pens;
   state.customers = customers.data || [];
+  state.facts = await loadPenFacts(pens);
   form = createContractForm($('contractFields'), { customers: state.customers });
 
   renderPens();
@@ -153,6 +156,10 @@ function renderPens() {
       card.append(who, ul);
     }
 
+    // Ross: stocking density, and rest between flocks (Batch 3).
+    const facts = penFactsList(p, state.facts.get(p.house_id) || {});
+    if (facts.children.length) card.appendChild(facts);
+
     const actions = document.createElement('div');
     actions.className = 'pen-actions';
 
@@ -188,6 +195,7 @@ function renderPens() {
         }));
       }
       actions.appendChild(button('Rename', () => renamePen(p)));
+      actions.appendChild(button('Floor area', () => setFloorArea(p)));
       // A pen with history is retired, never deleted — its past flocks still
       // need somewhere to point. One that never held a flock just goes.
       if (!p.cycle_id && state.pens.length > 1) {
@@ -216,6 +224,67 @@ function renderPens() {
     if (actions.children.length) card.appendChild(actions);
     wrap.appendChild(card);
   });
+}
+
+/* ---------- Density and rest (Batch 3) -------------------------------------- */
+const fmt1 = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 1 });
+function penFactsList(p, f) {
+  const ul = document.createElement('ul');
+  ul.className = 'pen-terms pen-facts';
+  const li = (text, level) => {
+    const el = document.createElement('li');
+    if (level === 'bad' || level === 'warn') el.className = 'pen-facts__warn';
+    el.textContent = text;
+    ul.appendChild(el);
+  };
+  if (f.area > 0) {
+    li(`Floor ${fmt1(f.area)} m²` + (p.cycle_id ? ` · ${fmt1(f.birdsM2)} birds per m²` : ''));
+  } else if (state.isOwner) {
+    li('Floor area not set — add it to see how crowded the pen gets.');
+  }
+  if (p.cycle_id && f.area > 0) {
+    if (f.nowKgM2 != null) li(`${fmt1(f.nowKgM2)} kg/m² now (weighed day ${f.nowDay})`);
+    const chk = densityCheck(f.saleKgM2, f.saleOn);
+    li(`About ${fmt1(f.saleKgM2)} kg/m² at the sale weight (${fmt1(f.targetKg)} kg${f.targetFromBreed ? ', Ross standard' : ''}). ${chk.text}`,
+      chk.level);
+    if (f.targetKg > 3) li('Ross: in open-sided houses with no cooling, birds are not recommended above 3 kg.', 'warn');
+  }
+  if (!p.cycle_id && f.lastOutOn) {
+    const d = f.restDays;
+    li(d < REST_DAYS[0]
+      ? `Resting ${d} day${d === 1 ? '' : 's'} since ${f.lastLabel} left. Ross: ${REST_DAYS[0]}–${REST_DAYS[1]} days before the next chicks — ready from ${restReady(f.lastOutOn)}.`
+      : `Rested ${d} days since ${f.lastLabel} left — past Ross's ${REST_DAYS[0]}–${REST_DAYS[1]} days.`, d < REST_DAYS[0] ? 'warn' : null);
+  }
+  return ul;
+}
+function restReady(outIso) {
+  const d = new Date(`${outIso}T12:00:00`); d.setDate(d.getDate() + REST_DAYS[0]);
+  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+/* Square metres, or square feet with "ft", or "30 x 40" (either unit). */
+function parseArea(text) {
+  const t = text.trim().toLowerCase();
+  if (!t) return null;
+  const feet = /ft|feet|foot|'/.test(t);
+  const nums = (t.match(/\d+(\.\d+)?/g) || []).map(Number);
+  if (!nums.length) return NaN;
+  const raw = nums.length >= 2 && /x|×|by|\*/.test(t) ? nums[0] * nums[1] : nums[0];
+  return feet ? raw * 0.09290304 : raw;
+}
+async function setFloorArea(p) {
+  const f = state.facts.get(p.house_id) || {};
+  const answer = window.prompt(
+    `Floor area of ${p.name} — the space the birds use.\nIn square metres (e.g. 120), or square feet with "ft" (e.g. 1300 ft), or length × width (e.g. 30 x 40 ft).`,
+    f.area ? String(f.area) : '');
+  if (answer === null) return;
+  const m2 = parseArea(answer);
+  if (m2 !== null && !(m2 > 0 && m2 < 100000)) { showError('That floor area could not be read. Try a number of square metres, like 120.'); return; }
+  showError(null); showOk(null);
+  const { error } = await db.from('houses').update({ floor_area_m2: m2 === null ? null : Math.round(m2 * 100) / 100 }).eq('id', p.house_id);
+  if (error) { showError(error.message); return; }
+  showOk(m2 === null ? `${p.name}'s floor area cleared.` : `${p.name}: ${fmt1(m2)} m² saved.`);
+  await boot();
 }
 
 /* ---------- Add and rename ------------------------------------------------- */
